@@ -79,9 +79,11 @@ header.appbar h1{font-size:19px; margin:0; font-weight:700; flex:1;
    home indicator's space. Adding it again left a dead strip at the end of
    every scroll. */
 main{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
-  overscroll-behavior-y:contain; padding:16px;
+  overscroll-behavior-y:contain; padding:16px 16px calc(16px + var(--kb,0px));
   max-width:560px; margin:0 auto; width:100%}
 .hidden{display:none!important}
+.autoline{font-size:12.5px; color:var(--muted); text-align:center; margin:-4px 0 12px}
+.autoline.on{color:var(--chart3); font-weight:600}
 
 /* buttons */
 .btn{
@@ -377,7 +379,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 .dots i{width:6px; height:6px; border-radius:50%; background:var(--muted); animation:blip 1.1s infinite}
 .dots i:nth-child(2){animation-delay:.18s} .dots i:nth-child(3){animation-delay:.36s}
 @keyframes blip{0%,60%,100%{opacity:.25} 30%{opacity:1}}
-.askbar{position:sticky; bottom:0; background:var(--page); padding:9px 0 calc(6px + var(--sab));
+.askbar{position:sticky; bottom:var(--kb,0px); background:var(--page); padding:9px 0 6px;
   display:flex; gap:8px; align-items:flex-end; margin-top:6px}
 .askbar textarea{flex:1; min-height:46px; max-height:132px; resize:none; padding:12px 14px;
   font:inherit; font-size:16px; border:0; border-radius:16px; background:var(--surface); color:var(--ink);
@@ -424,7 +426,7 @@ a.plain{color:var(--accent); text-decoration:none; font-weight:600}
 
 <script>
 'use strict';
-const APP_VER='v65';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v66';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 const DB_NAME='shoulder-trainer', DB_VER=1;
 let db=null;
@@ -904,12 +906,12 @@ function setBar(title, backHash){
   const h=document.createElement('h1'); h.textContent=title; bar.appendChild(h);
 }
 /* form screens: Cancel (discard) left, Save right — no back button that loses edits */
-function formBar(title,cancelHash,onSave){
+function formBar(title,cancelHash,onSave,lbl){
   const bar=$('#appbar'); bar.innerHTML='';
-  const c=document.createElement('button'); c.className='cancelbtn'; c.textContent='Cancel';
+  const c=document.createElement('button'); c.className='cancelbtn'; c.textContent=(lbl&&lbl.cancel)||'Cancel';
   c.onclick=()=>nav(cancelHash); bar.appendChild(c);
   const h=document.createElement('h1'); h.textContent=title; h.style.textAlign='center'; bar.appendChild(h);
-  const s=document.createElement('button'); s.className='savebtn'; s.textContent='Save';
+  const s=document.createElement('button'); s.className='savebtn'; s.textContent=(lbl&&lbl.save)||'Save';
   s.onclick=onSave; bar.appendChild(s);
 }
 function setTab(name){
@@ -1181,7 +1183,8 @@ function viewCapture(M,sessionKey,editId){
     <button class="btn secondary" id="bAddEx" style="margin-bottom:14px">+ Add exercise</button>
     <div id="addSel" class="field hidden"></div>
     <div class="field"><label>Note (optional)</label><textarea id="fNote" placeholder="e.g. shoulder felt tight">${esc(entry.note)}</textarea></div>
-    <button class="btn" id="bSave">${isEdit?'Save Changes':'Save Workout'}</button>`;
+    ${isEdit?'':'<div class="autoline" id="autoLine"></div>'}
+    <button class="btn" id="bSave">${isEdit?'Save Changes':'Finish Workout'}</button>`;
   M.appendChild(wrap);
   const list=$('#exlist');
   /* live workout state: which exercises are ticked and how many sets each has done */
@@ -1199,6 +1202,119 @@ function viewCapture(M,sessionKey,editId){
     writeDraft({session:sessionKey, date:dEl?dEl.value:entry.date, note:nEl?nEl.value:'', ex});
   };
   if(!isEdit) draftFlush=saveDraftNow;
+  /* ---- saving as you go ----
+     A workout used to live in a localStorage draft until Save was pressed, so a
+     session he forgot to save was gone once the draft aged out. Every set mark
+     now writes the day's entry there and then, and later changes update it.
+     Save only finishes off — the defaults, the note, taking back out what was
+     unticked — and takes him home. Editing an existing workout is unchanged:
+     those edits are still explicit. */
+  let booting=true;                /* the first render ticks rows; that is not work */
+  const didSets=x=>doneSet.has(x)?Math.max(1,Math.round(x.sets)||1):(setCounts.get(x)||0);
+  const curDate=()=>{ const el=$('#fDate'); return (el&&el.value)||entry.date||todayStr(); };
+  const curNote=()=>{ const el=$('#fNote'); return el?el.value.trim():(entry.note||''); };
+  /* what goes on the record: a copy, so the live row stays editable. `sets` is
+     what was actually done and `plan` rides along when it was cut short. */
+  const record=x=>{
+    const plan=Math.max(1,Math.round(x.sets)||1), did=Math.min(plan,didSets(x));
+    const r=JSON.parse(JSON.stringify(x)); delete r.videoOwned;
+    r.sets=did; r.skipped=false;
+    if(did<plan) r.plan=plan; else delete r.plan;
+    return r;
+  };
+  const autoNames=new Set();   /* exercises this visit put on the record itself */
+  let autoDate=null;           /* and the day they went on */
+  let noteBase=null;           /* a shared day's own note, before ours is added */
+  let autoCount=0;
+  const autoLine=()=>{
+    const el=$('#autoLine'); if(!el) return;
+    el.textContent=autoCount
+      ? 'Saved \u2014 '+autoCount+' exercise'+(autoCount===1?'':'s')+' on record for '+
+        (autoDate===todayStr()?'today':autoDate)+'.'
+      : 'Every set is saved the moment you tick it.';
+    el.classList.toggle('on',!!autoCount);
+  };
+  /* a session with nothing of its own left should stop being listed on the card */
+  const pruneSessions=b=>{
+    if(!b.sessions) b.sessions=b.session?[b.session]:[];
+    b.sessions=b.sessions.filter(k=>{
+      const t=S.templates[k]; if(!t) return true;
+      return b.exercises.some(x=>t.exercises.some(te=>te.name===x.name));
+    });
+  };
+  /* one workout per day: merge `rows` into that day's entry, take `drop` back
+     out, and return it — or null when the day ends up with nothing in it */
+  const writeDay=async(date,rows,drop,note)=>{
+    let b=S.entries.find(e=>e.type==='workout'&&e.date===date);
+    if(!b){
+      if(!rows.length) return null;
+      b={id:entry.id, type:'workout', session:sessionKey, sessions:[sessionKey],
+         date, createdAt:entry.createdAt, note:'', exercises:[]};
+      noteBase='';
+    } else if(noteBase===null) noteBase=b.note||'';
+    for(const r of rows){
+      const ex=b.exercises.find(x=>x.name===r.name);
+      if(ex){ ex.load=r.load; ex.sets=r.sets; ex.reps=r.reps; ex.level=r.level; ex.place=r.place;
+        ex.skipped=false; if(r.plan) ex.plan=r.plan; else delete ex.plan; }
+      else b.exercises.push(r);
+    }
+    if(drop&&drop.length) b.exercises=b.exercises.filter(x=>!drop.includes(x.name));
+    if(!b.sessions) b.sessions=b.session?[b.session]:[];
+    if(!b.sessions.includes(sessionKey)) b.sessions.push(sessionKey);
+    /* the note is rewritten rather than appended, so writing twice cannot double it */
+    b.note=note?(noteBase?noteBase+'\n'+note:note):noteBase;
+    pruneSessions(b);
+    if(!b.exercises.length){
+      if(S.entries.some(e=>e.id===b.id)) await deleteEntry(b.id);
+      return null;
+    }
+    await saveEntry(b);
+    return b;
+  };
+  /* he changed the date: take our own rows out of the day we are leaving */
+  const unwriteDay=async date=>{
+    const b=S.entries.find(e=>e.type==='workout'&&e.date===date);
+    if(!b||!autoNames.size) return;
+    b.exercises=b.exercises.filter(x=>!autoNames.has(x.name));
+    if(!b.exercises.length){ await deleteEntry(b.id); return; }
+    pruneSessions(b); await saveEntry(b);
+  };
+  let busy=false, again=false;
+  const commitNow=async()=>{
+    if(isEdit||booting) return;
+    if(busy){ again=true; return; }
+    busy=true;
+    try{
+      const date=curDate();
+      if(autoDate&&autoDate!==date){
+        await unwriteDay(autoDate); autoNames.clear(); noteBase=null; autoDate=null;
+      }
+      const rows=entry.exercises.filter(x=>didSets(x)>0).map(record);
+      /* something this visit put on and he has since unticked comes straight back
+         off; one that was already logged today waits for Save, which asks first */
+      const drop=entry.exercises
+        .filter(x=>didSets(x)===0&&autoNames.has(x.name)&&!preSaved.has(x.name))
+        .map(x=>x.name);
+      if(!rows.length&&!drop.length){ autoLine(); return; }
+      const b=await writeDay(date,rows,drop,curNote());
+      if(!b){ autoNames.clear(); noteBase=null; autoDate=null; autoCount=0; autoLine(); return; }
+      for(const n of drop) autoNames.delete(n);
+      for(const r of rows) if(!preSaved.has(r.name)) autoNames.add(r.name);
+      autoDate=date; autoCount=rows.length;
+      /* the weights he worked at become the defaults as he goes, so they are not
+         lost with the Save he never pressed */
+      await syncDefaults(rows);
+      autoLine();
+    }catch(e){ console.warn('auto-save',e); }
+    finally{
+      busy=false;
+      if(again){ again=false; commitNow(); }
+    }
+  };
+  let commitTimer=null;
+  /* numbers and notes are typed a character at a time; wait for the pause */
+  const commitSoon=()=>{ if(isEdit) return;
+    clearTimeout(commitTimer); commitTimer=setTimeout(commitNow,400); };
   const updateCount=()=>{ const el=$('#doneCount'); if(!el) return;
     el.textContent=doneSet.size+' of '+entry.exercises.filter(x=>!x.skipped).length+' done'; };
   const addRowEl=(x)=>{
@@ -1233,7 +1349,7 @@ function viewCapture(M,sessionKey,editId){
       on?doneSet.add(x):doneSet.delete(x);
       if(setB) setB.classList.toggle('hidden',on);
       if(on&&celebrate) burst(row);
-      updateCount(); saveDraftNow();
+      updateCount(); saveDraftNow(); commitNow();
     };
     const renderMarks=()=>{
       if(!marksEl) return;
@@ -1255,7 +1371,8 @@ function viewCapture(M,sessionKey,editId){
     if(setB) setB.onclick=()=>{
       if(sets>=target()) return;
       sets++; renderMarks(); saveDraftNow();
-      if(sets>=target()) setDone(true,true);
+      /* setDone writes the day itself when the last set lands */
+      if(sets>=target()) setDone(true,true); else commitNow();
     };
     renderMarks();
     /* never celebrate on the way in — that is for ticking something yourself */
@@ -1264,23 +1381,23 @@ function viewCapture(M,sessionKey,editId){
     const skipB=row.querySelector('.skipbtn');
     if(skipB) skipB.onclick=()=>{ x.skipped=!x.skipped; row.classList.toggle('skipped',x.skipped);
       skipB.classList.toggle('on',x.skipped); skipB.textContent=x.skipped?'Skipped':'Skip';
-      updateCount(); saveDraftNow(); };
+      updateCount(); saveDraftNow(); commitNow(); };
     const ctls=row.querySelector('.controls');
     // load control
     let loadCtl=null;
     if(isNumLoad(x.load)){
       loadCtl=stepCtl(loadCaption(x.load.kind), x.load.value, loadStep(x.load.kind),
-        v=>{ x.load.value=v; saveDraftNow(); });
+        v=>{ x.load.value=v; saveDraftNow(); commitSoon(); });
       loadCtl.classList.add('load');
       ctls.appendChild(loadCtl);
     } else if(x.load.kind==='bandColor'){
       const c=document.createElement('div'); c.className='ctl';
       c.innerHTML=`<label>Band</label><input type="text" value="${esc(x.load.value)}">`;
-      c.querySelector('input').oninput=e=>{ x.load.value=e.target.value; saveDraftNow(); }; ctls.appendChild(c);
+      c.querySelector('input').oninput=e=>{ x.load.value=e.target.value; saveDraftNow(); commitSoon(); }; ctls.appendChild(c);
     }
     const setsCtl=stepCtl('Sets', x.sets, 1, v=>{ x.sets=v; renderMarks();
-      if(row.classList.contains('done')&&sets<target()) setDone(false,false); saveDraftNow(); });
-    const repsCtl=stepCtl(x.mode==='secs'?'Hold (s)':'Reps', x.reps, 1, v=>{ x.reps=v; saveDraftNow(); });
+      if(row.classList.contains('done')&&sets<target()) setDone(false,false); saveDraftNow(); commitSoon(); });
+    const repsCtl=stepCtl(x.mode==='secs'?'Hold (s)':'Reps', x.reps, 1, v=>{ x.reps=v; saveDraftNow(); commitSoon(); });
     const lv=x.level?levelsFor(x.name):null;
     if(lv){
       const c=document.createElement('div'); c.className='ctl wide';
@@ -1298,7 +1415,7 @@ function viewCapture(M,sessionKey,editId){
           c.querySelectorAll('.lvbtn').forEach((b,j)=>b.classList.toggle('on',j===i));
           renderMarks();
           if(row.classList.contains('done')&&sets<target()) setDone(false,false);
-          saveDraftNow();
+          saveDraftNow(); commitSoon();
         };
       });
       ctls.appendChild(c);
@@ -1324,7 +1441,7 @@ function viewCapture(M,sessionKey,editId){
           c.querySelectorAll('.lvbtn').forEach((b,j)=>b.classList.toggle('on',j===i));
           renderMarks();
           if(row.classList.contains('done')&&sets<target()) setDone(false,false);
-          saveDraftNow();
+          saveDraftNow(); commitSoon();
         };
       });
       /* where you are decides the weight, so it is asked first */
@@ -1336,9 +1453,14 @@ function viewCapture(M,sessionKey,editId){
   };
   entry.exercises.forEach(addRowEl);
   updateCount();
+  booting=false;
+  autoLine();
+  /* a draft written before the screen saved as it goes still holds real work:
+     put it on the record now rather than wait for the next tick */
+  if(!isEdit&&Object.keys(draftEx).length&&entry.exercises.some(x=>didSets(x)>0)) commitNow();
   if(!isEdit){
-    $('#fNote').oninput=saveDraftNow;
-    $('#fDate').onchange=saveDraftNow;
+    $('#fNote').oninput=()=>{ saveDraftNow(); commitSoon(); };
+    $('#fDate').onchange=()=>{ saveDraftNow(); commitNow(); };
   }
   /* a word before he starts, offered rather than forced */
   if(!isEdit) quickReady().then(ok=>{
@@ -1381,61 +1503,43 @@ function viewCapture(M,sessionKey,editId){
       if(entry.date>=latestWorkoutDate()) await syncDefaults(entry.exercises);
       toast('Workout updated'); nav('entry/'+entry.id); return;
     }
-    /* one set counts: a session cut short is still a session, and the day
-       should hold what was actually done rather than nothing at all */
-    const didSets=x=>doneSet.has(x)?Math.max(1,Math.round(x.sets)||1):(setCounts.get(x)||0);
-    const chosen=entry.exercises.filter(x=>didSets(x)>0);
-    /* unticking something the day already held means taking it back out — only
-       for today, since that is the day the ticks were seeded from */
-    const drop=date===todayStr()
-      ? entry.exercises.filter(x=>preSaved.has(x.name)&&didSets(x)===0).map(x=>x.name)
+    /* the sets are already on the record; Save settles the rest and finishes off.
+       One set counts: a session cut short is still a session, and the day holds
+       what was actually done rather than nothing at all. */
+    if(autoDate&&autoDate!==date){
+      await unwriteDay(autoDate); autoNames.clear(); noteBase=null; autoDate=null;
+    }
+    const rows=entry.exercises.filter(x=>didSets(x)>0).map(record);
+    /* unticking something means taking it back out. One this visit put on goes
+       quietly; one the day already held is asked about first, and only for
+       today, since that is the day the ticks were seeded from. */
+    const day=S.entries.find(e=>e.type==='workout'&&e.date===date);
+    const held=n=>!!(day&&day.exercises.some(x=>x.name===n));
+    const gone=entry.exercises.filter(x=>didSets(x)===0&&held(x.name));
+    const ask=date===todayStr()
+      ? gone.filter(x=>preSaved.has(x.name)&&!autoNames.has(x.name)).map(x=>x.name)
       : [];
-    if(!chosen.length&&!drop.length){ alert('Mark off at least one set before saving.'); return; }
-    /* what was done is what gets written; the plan rides along so the screen can
-       pick the exercise back up at one of three */
-    for(const r of chosen){
-      const plan=Math.max(1,Math.round(r.sets)||1), did=Math.min(plan,didSets(r));
-      if(did<plan){ r.plan=plan; r.sets=did; } else { delete r.plan; r.sets=plan; }
-    }
-    if(drop.length&&!confirm('Remove '+drop.join(', ')+' from today?\n'+
-      (drop.length===1?'It was':'They were')+' already logged, and this cannot be undone.')) return;
-    /* one workout per day: merge into that day's entry if it exists */
-    let b=S.entries.find(e=>e.type==='workout'&&e.date===date);
+    const drop=gone.filter(x=>autoNames.has(x.name)||ask.includes(x.name)).map(x=>x.name);
+    if(!rows.length&&!drop.length){ alert('Mark off at least one set before saving.'); return; }
+    if(ask.length&&!confirm('Remove '+ask.join(', ')+' from today?\n'+
+      (ask.length===1?'It was':'They were')+' already logged, and this cannot be undone.')) return;
+    const b=await writeDay(date,rows,drop,note);
     if(!b){
-      entry.date=date; entry.note=note; entry.exercises=chosen; b=entry;
-    } else {
-      for(const r of chosen){
-        const ex=b.exercises.find(x=>x.name===r.name);
-        if(ex){ ex.load=r.load; ex.sets=r.sets; ex.reps=r.reps; ex.level=r.level; ex.place=r.place; ex.skipped=false;
-          if(r.plan) ex.plan=r.plan; else delete ex.plan; }
-        else b.exercises.push(r);
-      }
-      if(drop.length) b.exercises=b.exercises.filter(x=>!drop.includes(x.name));
-      if(!b.sessions) b.sessions=b.session?[b.session]:[];
-      if(!b.sessions.includes(sessionKey)) b.sessions.push(sessionKey);
-      if(note) b.note=b.note?b.note+'\n'+note:note;
-      /* a session with nothing left in it should stop being listed on the card */
-      b.sessions=b.sessions.filter(k=>{
-        const t=S.templates[k]; if(!t) return true;
-        return b.exercises.some(x=>t.exercises.some(te=>te.name===x.name));
-      });
-    }
-    if(!b.exercises.length){
-      await deleteEntry(b.id);
       clearDraft(); draftFlush=null;
       toast('Nothing left — the day was removed');
       nav('home');
       return;
     }
-    await saveEntry(b);
-    await syncDefaults(chosen);
+    await syncDefaults(rows);
     clearDraft(); draftFlush=null;
-    toast(drop.length&&!chosen.length?'Workout updated':'Workout saved');
+    toast(drop.length&&!rows.length?'Workout updated':'Workout saved');
     /* offered on the home screen he lands on, so saving stays one tap */
-    if(chosen.length) justSaved={id:b.id, session:sessionKey};
+    if(rows.length) justSaved={id:b.id, session:sessionKey};
     nav('home');
   };
-  formBar(isEdit?'Edit Workout':'Session '+sessionKey, isEdit?('entry/'+editId):'capture', doSave);
+  /* nothing here is lost by leaving, so the way out is Back rather than Cancel */
+  formBar(isEdit?'Edit Workout':'Session '+sessionKey, isEdit?('entry/'+editId):'capture', doSave,
+    isEdit?null:{cancel:'Back', save:'Done'});
   $('#bSave').onclick=doSave;
 }
 function stepCtl(label,value,step,onChange){
@@ -3353,11 +3457,7 @@ async function viewCoach(M,arg){
   const ta=$('#fAsk'), sendB=$('#bSend');
   const grow=()=>{ ta.style.height='auto'; ta.style.height=Math.min(132,ta.scrollHeight)+'px'; };
   ta.oninput=grow;
-  /* the iOS keyboard slides over the page rather than resizing it */
-  const kb=()=>{ const v=window.visualViewport; if(!v) return;
-    document.body.style.paddingBottom=Math.max(0,innerHeight-v.height-v.offsetTop)+'px'; };
-  if(window.visualViewport){ window.visualViewport.addEventListener('resize',kb); coachCleanup=()=>{
-    window.visualViewport.removeEventListener('resize',kb); document.body.style.paddingBottom=''; }; }
+  /* the keyboard is handled by the shell now — fitKb lifts .askbar clear of it */
 
   async function ask(text){
     if(busy||!text.trim()) return;
@@ -4752,11 +4852,23 @@ async function importData(ev){
    Measured, not asked of CSS. visualViewport.height is what is actually on
    the screen, so the tab bar lands on the bottom edge of it whichever
    viewport iOS decides to hand CSS. */
+/* is an editable field focused? then a shrinking viewport is the keyboard */
+function editing(){
+  const a=document.activeElement;
+  return !!a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable);
+}
+let shellH=0;
 function fitShell(){
   const root=document.documentElement;
   const vv=window.visualViewport;
-  const h=Math.round(vv&&vv.height?vv.height:window.innerHeight);
-  if(h>0) root.style.setProperty('--vh',h+'px');
+  let h=Math.round(vv&&vv.height?vv.height:window.innerHeight);
+  /* The iOS keyboard slides over the page but shrinks visualViewport, so
+     measuring it while typing used to shrink the whole shell and reflow the
+     content out from under the field he was typing in. Hold the height we had
+     and let the keyboard overlap instead; blurring the field fires another
+     resize and the real height comes back. */
+  if(editing()&&shellH&&h<shellH) h=shellH;
+  if(h>0){ shellH=h; root.style.setProperty('--vh',h+'px'); }
   /* Does the page actually reach the bottom of the screen? Not always: this
      phone hands a home-screen app the screen less the status bar and lays it
      out from the top, so the page stops 60-odd points short and the home
@@ -4770,6 +4882,32 @@ function fitShell(){
   const short=Math.max(0,(screen&&screen.height?screen.height:h)-h);
   const reaches=!(portrait&&short>2&&sat>2);
   root.style.setProperty('--sabEff',(reaches?Math.min(sab,34):0)+'px');
+}
+/* how much of the page the keyboard is sitting on top of */
+function fitKb(){
+  const vv=window.visualViewport;
+  const over=(vv&&editing())
+    ? Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop)) : 0;
+  document.documentElement.style.setProperty('--kb',over+'px');
+  return over;
+}
+/* bring a focused field back above the keyboard, scrolling main rather than
+   the page — the body is fixed, so the browser's own attempt lands short */
+function showField(el){
+  const M=document.getElementById('main');
+  if(!M||!el||!M.contains(el)) return;
+  const vv=window.visualViewport;
+  const m=M.getBoundingClientRect(), r=el.getBoundingClientRect();
+  const floor=Math.min(m.bottom, vv?vv.offsetTop+vv.height:m.bottom);
+  const pad=14;
+  if(r.bottom>floor-pad) M.scrollTop+=r.bottom-(floor-pad);
+  else if(r.top<m.top+pad) M.scrollTop-=(m.top+pad)-r.top;
+}
+let fieldTimer=null;
+function fieldFocused(el){
+  clearTimeout(fieldTimer);
+  /* the keyboard takes a moment to arrive; measure once it has */
+  fieldTimer=setTimeout(()=>{ if(document.activeElement===el){ fitKb(); showField(el); } },340);
 }
 /* what the phone actually reports, for when a screenshot is not enough */
 function shellReadout(){
@@ -4792,11 +4930,19 @@ function shellReadout(){
   fitShell();
   window.addEventListener('load',fitShell);
   window.addEventListener('resize',fitShell);
-  window.addEventListener('orientationchange',()=>setTimeout(fitShell,200));
+  window.addEventListener('orientationchange',()=>{ shellH=0; setTimeout(fitShell,200); });
+  const onVV=()=>{ fitShell(); fitKb();
+    const a=document.activeElement; if(editing()) showField(a); };
   if(window.visualViewport){
-    visualViewport.addEventListener('resize',fitShell);
+    visualViewport.addEventListener('resize',onVV);
     visualViewport.addEventListener('scroll',fitShell);
   }
+  document.addEventListener('focusin',e=>{
+    const el=e.target;
+    if(el&&/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName||'')) fieldFocused(el);
+  });
+  document.addEventListener('focusout',()=>{ clearTimeout(fieldTimer);
+    setTimeout(()=>{ if(!editing()){ fitKb(); fitShell(); } },50); });
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') fitShell(); });
   try{
     db=await openDB();
