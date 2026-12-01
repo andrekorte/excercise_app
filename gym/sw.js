@@ -4,7 +4,7 @@
    lands on the current build; the cached copy is the fallback with no signal.
    Everything else stays cache-first, which is what makes it work in a gym
    basement. */
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE = 'gym-trainer-' + VERSION;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 

@@ -6,7 +6,7 @@
 <title>Gym Trainer</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Gym">
 <meta name="theme-color" content="#0e0e0d">
 <link rel="manifest" href="manifest.webmanifest">
@@ -25,22 +25,35 @@
   --tint-d-bg:#262043; --tint-d-ink:#aaa2ee;
   --tint-i-bg:#3a1c1b; --tint-i-ink:#e5837c;
   --tint-f-bg:#262043; --tint-f-ink:#aaa2ee;
+  --tint-e-bg:#10303a; --tint-e-ink:#6fc9df;
+  --tint-g-bg:#2a2f38; --tint-g-ink:#a9b6c9;
+  --tint-h-bg:#3a1b2a; --tint-h-ink:#e58fb4;
   --done:#1db31d; --done-bg:#132b13;
   --warn-bg:#33290f;
   --shadow:none;
 }
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
+/* The phone's safe areas as variables, so a test can set them: a browser
+   reports env() as 0, and a layout that only looks right at zero inset comes
+   out wrong on the phone. */
+:root{ --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px) }
+html{height:100%}
+/* One screen tall, three rows: title bar, content, tab bar. The middle one
+   scrolls. The height is measured from visualViewport rather than asked of
+   CSS, which has several disagreeing answers for it on iOS. */
 body{
   background:var(--page); color:var(--ink);
   font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
   font-size:16px; line-height:1.45;
-  padding-bottom:calc(64px + env(safe-area-inset-bottom));
+  position:fixed; top:0; left:0; right:0;
+  height:var(--vh,100%);
+  display:flex; flex-direction:column; overflow:hidden;
   overscroll-behavior-y:none;
 }
 header.appbar{
-  position:sticky; top:0; z-index:20; background:var(--page);
-  padding:calc(10px + env(safe-area-inset-top)) 16px 10px;
+  flex:none; z-index:20; background:var(--page);
+  padding:calc(10px + var(--sat)) 16px 10px;
   display:flex; align-items:center; gap:10px; min-height:44px;
   border-bottom:1px solid var(--ring);
 }
@@ -50,7 +63,8 @@ header.appbar h1{font-size:19px; margin:0; font-weight:700; flex:1;
 .backbtn svg{margin-left:-6px}
 .cancelbtn{border:0;background:none;color:var(--accent);font-size:16px;font-weight:600;padding:6px 4px;cursor:pointer;font-family:inherit;flex:none}
 .savebtn{border:0;background:#0e7a52;color:#fff;border-radius:999px;padding:7px 18px;font-size:14.5px;font-weight:650;cursor:pointer;font-family:inherit;flex:none}
-main{padding:16px; max-width:560px; margin:0 auto}
+main{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+  overscroll-behavior-y:contain; padding:16px; max-width:560px; margin:0 auto; width:100%}
 .hidden{display:none!important}
 
 /* buttons */
@@ -89,10 +103,6 @@ main{padding:16px; max-width:560px; margin:0 auto}
   min-width:34px; height:30px; border-radius:9px; font-weight:700; font-size:13px;
   padding:0 7px; flex:none; letter-spacing:.02em;
 }
-.badge.A{background:var(--tint-a-bg); color:var(--tint-a-ink)}
-.badge.B{background:var(--tint-b-bg); color:var(--tint-b-ink)}
-.badge.C{background:var(--tint-c-bg); color:var(--tint-c-ink)}
-.badge.D{background:var(--tint-d-bg); color:var(--tint-d-ink)}
 .badge.MIX{background:var(--tint-c-bg); color:var(--tint-c-ink)}
 .badge.FB{background:var(--tint-f-bg); color:var(--tint-f-ink)}
 
@@ -182,14 +192,6 @@ input.celledit:focus{outline:none}
 .dbtn{flex:1; height:30px; border:0; border-radius:8px; background:var(--surface); color:var(--muted);
   font-family:inherit; font-weight:700; font-size:11.5px; box-shadow:inset 0 0 0 1px var(--ring); cursor:pointer}
 .dbtn.on{box-shadow:none}
-.dbtn.on.A{background:var(--tint-a-bg); color:var(--tint-a-ink)}
-.dbtn.on.B{background:var(--tint-b-bg); color:var(--tint-b-ink)}
-.dbtn.on.C{background:var(--tint-c-bg); color:var(--tint-c-ink)}
-.dbtn.on.D{background:var(--tint-d-bg); color:var(--tint-d-ink)}
-.wpslot.A{background:var(--tint-a-bg); color:var(--tint-a-ink)}
-.wpslot.B{background:var(--tint-b-bg); color:var(--tint-b-ink)}
-.wpslot.C{background:var(--tint-c-bg); color:var(--tint-c-ink)}
-.wpslot.D{background:var(--tint-d-bg); color:var(--tint-d-ink)}
 .skipbtn{border:0; border-radius:999px; padding:6px 13px; font-size:13px; font-weight:600;
   background:var(--page); color:var(--ink-2); box-shadow:inset 0 0 0 1px var(--ring); cursor:pointer; font-family:inherit}
 .skipbtn.on{background:var(--tint-i-bg); color:var(--tint-i-ink); box-shadow:none}
@@ -207,10 +209,6 @@ input.celledit:focus{outline:none}
 .pickrow .pname{font-weight:650; font-size:15px; flex:1; min-width:0}
 .daychip{display:inline-flex; align-items:center; justify-content:center; border-radius:6px;
   font-size:11px; font-weight:700; padding:2px 6px; letter-spacing:.02em}
-.daychip.A{background:var(--tint-a-bg); color:var(--tint-a-ink)}
-.daychip.B{background:var(--tint-b-bg); color:var(--tint-b-ink)}
-.daychip.C{background:var(--tint-c-bg); color:var(--tint-c-ink)}
-.daychip.D{background:var(--tint-d-bg); color:var(--tint-d-ink)}
 
 /* detail table */
 table.dtl{width:100%; border-collapse:collapse; font-size:15px}
@@ -230,22 +228,18 @@ table.dtl td.num{text-align:right; white-space:nowrap; font-variant-numeric:tabu
 .weekrow .wchips{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center}
 .wchip{border:0; cursor:pointer; font-family:inherit; display:inline-flex; align-items:center;
   border-radius:8px; font-size:12.5px; font-weight:700; padding:5px 9px; letter-spacing:.02em}
-.wchip.A{background:var(--tint-a-bg); color:var(--tint-a-ink)}
-.wchip.B{background:var(--tint-b-bg); color:var(--tint-b-ink)}
-.wchip.C{background:var(--tint-c-bg); color:var(--tint-c-ink)}
-.wchip.D{background:var(--tint-d-bg); color:var(--tint-d-ink)}
 .wchip.MIX{background:var(--tint-c-bg); color:var(--tint-c-ink)}
 .wchip.FB{background:var(--tint-f-bg); color:var(--tint-f-ink)}
 .wpr{display:inline-flex; align-items:center; gap:4px; color:var(--warn); font-size:12.5px; font-weight:700; margin-left:2px}
 
 /* tab bar */
 nav.tabs{
-  position:fixed; bottom:0; left:0; right:0; z-index:20;
+  flex:none; z-index:20;
   display:flex; background:var(--page); border-top:1px solid var(--ring);
-  padding:6px 0 calc(6px + env(safe-area-inset-bottom));
+  padding:5px 0 var(--sabEff, 0px);
 }
-nav.tabs a{flex:1; display:flex; flex-direction:column; align-items:center; gap:3px;
-  text-decoration:none; color:var(--muted); font-size:10.5px; font-weight:600; padding:5px 0 3px; letter-spacing:.02em}
+nav.tabs a{flex:1; display:flex; flex-direction:column; align-items:center; gap:2px;
+  text-decoration:none; color:var(--muted); font-size:10.5px; font-weight:600; padding:4px 0 2px; letter-spacing:.02em}
 nav.tabs a svg{display:block}
 nav.tabs a.active{color:var(--accent)}
 
@@ -262,10 +256,6 @@ nav.tabs a.active{color:var(--accent)}
 .togglechip{border:0; cursor:pointer; font-family:inherit; border-radius:999px; padding:8px 16px;
   font-size:14px; font-weight:650; background:var(--page); color:var(--ink-2);
   box-shadow:inset 0 0 0 1px var(--ring)}
-.togglechip.on.A{background:var(--tint-a-bg); color:var(--tint-a-ink); box-shadow:none}
-.togglechip.on.B{background:var(--tint-b-bg); color:var(--tint-b-ink); box-shadow:none}
-.togglechip.on.C{background:var(--tint-c-bg); color:var(--tint-c-ink); box-shadow:none}
-.togglechip.on.D{background:var(--tint-d-bg); color:var(--tint-d-ink); box-shadow:none}
 /* four day buttons, two up */
 .daygrid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px}
 .btn.day{display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:auto;
@@ -273,8 +263,8 @@ nav.tabs a.active{color:var(--accent)}
   box-shadow:inset 0 0 0 1px var(--ring), var(--shadow)}
 .btn.day b{font-size:19px; font-weight:800; letter-spacing:.01em; line-height:1}
 .btn.day span{font-size:12.5px; font-weight:600; color:var(--muted)}
-.btn.day.A b{color:var(--tint-a-ink)} .btn.day.B b{color:var(--tint-b-ink)}
-.btn.day.C b{color:var(--tint-c-ink)} .btn.day.D b{color:var(--tint-d-ink)}
+
+
 
 /* chart */
 .viz-root{background:var(--surface); border-radius:12px; box-shadow:inset 0 0 0 1px var(--ring), var(--shadow); padding:14px}
@@ -293,14 +283,14 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 /* video overlay */
 .overlay{position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.85);
   display:flex; align-items:center; justify-content:center; flex-direction:column; padding:16px}
-.overlay .close{position:absolute; top:calc(14px + env(safe-area-inset-top)); right:16px;
+.overlay .close{position:absolute; top:calc(14px + var(--sat)); right:16px;
   border:0; background:rgba(255,255,255,.15); color:#fff; width:38px; height:38px; border-radius:999px; cursor:pointer;
   display:inline-flex; align-items:center; justify-content:center}
 .overlay video, .overlay iframe{width:100%; max-width:560px; aspect-ratio:16/9; border:0; border-radius:12px; background:#000}
 .overlay .ytlink{color:#9ec5f4; margin-top:12px; font-size:14px}
 
 .note-inline{white-space:pre-wrap; color:var(--ink-2); font-size:15px}
-.toast{position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+.toast{position:fixed; left:50%; bottom:calc(84px + var(--sab)); transform:translateX(-50%);
   background:var(--ink); color:var(--page); padding:10px 18px; border-radius:999px; font-size:14px; font-weight:650;
   z-index:60; opacity:0; transition:opacity .25s; pointer-events:none; white-space:nowrap; max-width:92vw; overflow:hidden; text-overflow:ellipsis}
 .toast.show{opacity:1}
@@ -320,7 +310,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 
 <script>
 'use strict';
-const APP_VER='v12';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v13';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 const DB_NAME='gym-trainer', DB_VER=1;
 let db=null;
@@ -355,19 +345,39 @@ const videoDel=id=>tx('videos','readwrite',s=>s.delete(id));
 
 /* ================= state & seed ================= */
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-let S={t:null, entries:[], plan:[null,null,null,null,null,null,null]};
+let S={t:null, plans:null, entries:[], plan:[null,null,null,null,null,null,null]};
 
 /* Four training days instead of two. An exercise carries the list of days it
    belongs to, so one can sit on more than one (the core machine does). */
-const PLANS=[
+/* The training days are Tim's to arrange: he can add one, rename it, or take
+   it out. Seeded with the four he started on. */
+const PLANS_SEED=[
   {k:'A', name:'Legs & Core',        short:'Legs'},
   {k:'B', name:'Arms & Shoulders',   short:'Arms'},
   {k:'C', name:'Chest, Back & Core', short:'Chest'},
   {k:'D', name:'Cardio',             short:'Cardio'},
 ];
-const PLANKEYS=PLANS.map(p=>p.k);
-const planName=k=>{ const p=PLANS.find(x=>x.k===k); return p?p.name:k; };
-const isPlan=k=>PLANKEYS.includes(k);
+const plans=()=>Array.isArray(S.plans)&&S.plans.length?S.plans:PLANS_SEED;
+const planKeys=()=>plans().map(p=>p.k);
+const planOf=k=>plans().find(x=>x.k===k)||null;
+const planName=k=>{ const p=planOf(k); return p?p.name:k; };
+const planShort=k=>{ const p=planOf(k); return p?(p.short||p.name):k; };
+const isPlan=k=>planKeys().includes(k);
+const savePlans=()=>kvSet('plans',S.plans);
+const planKeyOk=k=>/^[A-Z][A-Z0-9]?$/.test(k);
+/* a tint per session, handed out in order; A, B, C and D keep the ones they had */
+const PLAN_TINTS=['a','b','c','d','e','g','h'];   /* f is the football chip's */
+function applyPlanTints(){
+  let el=document.getElementById('planTint');
+  if(!el){ el=document.createElement('style'); el.id='planTint'; document.head.appendChild(el); }
+  el.textContent=plans().map((p,i)=>{
+    const t=PLAN_TINTS[i%PLAN_TINTS.length];
+    const bg='var(--tint-'+t+'-bg)', ink='var(--tint-'+t+'-ink)';
+    return ['.badge.'+p.k, '.dbtn.on.'+p.k, '.wpslot.'+p.k, '.daychip.'+p.k,
+            '.wchip.'+p.k, '.togglechip.on.'+p.k].join(',')+'{background:'+bg+'; color:'+ink+'}\n'+
+           '.btn.day.'+p.k+' b{color:'+ink+'}';
+  }).join('\n');
+}
 const exDays=e=>Array.isArray(e.days)?e.days:[];
 
 /* How to do it. Search links rather than one video each: a video id dies when
@@ -501,6 +511,12 @@ async function loadState(){
     changed=true;
   }
   S.t=t;
+  S.plans=await kvGet('plans');
+  if(!Array.isArray(S.plans)||!S.plans.length){
+    S.plans=PLANS_SEED.map(p=>Object.assign({},p));
+    await savePlans();
+  }
+  applyPlanTints();
   if(changed) await kvSet('templates',t);
   S.plan=(await kvGet('weekPlan'))||[null,null,null,null,null,null,null];
   S.entries=(await entryAll()).sort((a,b)=> (b.date.localeCompare(a.date)) || (b.createdAt-a.createdAt));
@@ -722,10 +738,11 @@ function setTab(name){
   document.querySelectorAll('nav.tabs a').forEach(a=>a.classList.toggle('active',a.dataset.tab===name));
 }
 function render(){
+  fitShell();          /* insets can land late; never lay out against stale ones */
   closeOverlay();
   const h=location.hash.replace(/^#/,'')||'home';
   const parts=h.split('/');
-  const M=$('#main'); M.innerHTML=''; window.scrollTo(0,0);
+  const M=$('#main'); M.innerHTML=''; M.scrollTop=0;
   try{
     if(parts[0]==='home') return viewHome(M);
     if(parts[0]==='capture') return viewCapture(M,parts[1]);
@@ -738,6 +755,7 @@ function render(){
     if(parts[0]==='weeks') return viewWeeks(M);
     if(parts[0]==='settings') return viewSettings(M);
     if(parts[0]==='exercise') return viewExercise(M,parts[1]);
+    if(parts[0]==='session') return viewSession(M,parts[1]);
     if(parts[0]==='progress') return viewProgress(M,parts.slice(1).join('/'));
     viewHome(M);
   }catch(err){ M.innerHTML='<p class="empty">Something went wrong: '+esc(err.message)+'</p>'; console.error(err); }
@@ -762,7 +780,8 @@ function burst(row){
   if(navigator.vibrate) try{ navigator.vibrate(18); }catch(e){}
 }
 /* re-draw without losing the reader's place */
-function rerender(){ const y=window.scrollY; render(); window.scrollTo(0,y); }
+function rerender(){ const M=$('#main'), y=M?M.scrollTop:0; render();
+  const M2=$('#main'); if(M2) M2.scrollTop=y; }
 
 /* ---- an interrupted workout ----
    A session lived in memory only, so iOS reclaiming the app mid-workout lost
@@ -883,7 +902,7 @@ function viewHome(M){
   setBar('Gym Trainer'); setTab('home');
   const wc=weekCount();
   M.innerHTML=`
-    <div class="daygrid">${PLANS.map(p=>
+    <div class="daygrid">${plans().map(p=>
       `<button class="btn day ${p.k}" data-k="${p.k}"><b>${p.k}</b><span>${esc(p.short)}</span></button>`).join('')}</div>
     <div class="btnrow">
       <button class="btn secondary" id="bFB"><span class="chip fb">${ico('ball',15)}</span> Football</button>
@@ -1240,9 +1259,11 @@ function viewSettings(M){
   strip.innerHTML=`<div class="sectionlabel">The week</div>${weekPlanStrip()||
     '<p class="cue" style="margin:0 2px 10px">Tap a day below to put a session on it.</p>'}`;
   M.appendChild(strip);
-  for(const pl of PLANS){
+  for(const pl of plans()){
     const lab=document.createElement('div'); lab.className='sectionlabel';
-    lab.textContent=pl.k+' · '+pl.name;
+    lab.innerHTML=`<span class="badge ${pl.k}" style="min-width:22px;height:22px;font-size:12px">${esc(pl.k)}</span>${esc(pl.name)}
+      <button class="iconbtn planedit" style="margin-left:auto" title="Edit day">${ico('pencil',15)}</button>`;
+    lab.querySelector('.planedit').onclick=()=>nav('session/'+encodeURIComponent(pl.k));
     M.appendChild(lab);
     const pick=document.createElement('div'); pick.className='daypick';
     WDAYS.forEach((d,i)=>{
@@ -1257,6 +1278,11 @@ function viewSettings(M){
     });
     M.appendChild(pick);
   }
+  const addDay=document.createElement('button');
+  addDay.className='btn secondary'; addDay.style.marginTop='4px';
+  addDay.textContent='+ Add day'; addDay.onclick=()=>nav('session/new');
+  M.appendChild(addDay);
+  M.insertAdjacentHTML('beforeend','<div class="sectionlabel">All exercises</div>');
   const card=document.createElement('div'); card.className='card';
   S.t.exercises.forEach((ex,i)=>{
     const row=document.createElement('div'); row.className='setrow';
@@ -1281,12 +1307,106 @@ function viewSettings(M){
     <p class="cue" style="margin:4px 2px 16px">Data lives only on this phone. Export regularly as a backup (videos are not included in exports).</p>
     <input type="file" id="fImp" accept="application/json,.json" class="hidden">
     <div class="sectionlabel">Version</div>
-    <p class="cue" style="margin:4px 2px 24px">Gym Trainer ${APP_VER}. If something you expected is missing,
-      close the app from the app switcher and open it again.</p>`;
+    <p class="cue" style="margin:4px 2px 6px">Gym Trainer ${APP_VER}. If something you expected is missing,
+      close the app from the app switcher and open it again.</p>
+    <p class="cue" id="shellInfo" style="margin:4px 2px 6px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;word-break:break-word"></p>`;
   M.appendChild(bk);
+  { const si=$('#shellInfo'); if(si) si.textContent=shellReadout(); }
   $('#bExp').onclick=exportData;
   $('#bImp').onclick=()=>$('#fImp').click();
   $('#fImp').onchange=importData;
+}
+
+/* how many saved workouts were done under a session */
+const planUseCount=k=>S.entries.filter(e=>(e.plans||[]).includes(k)).length;
+
+/* Changing a session's letter has to follow through into the exercises that
+   belong to it, the weekly plan, and every workout already logged under it —
+   otherwise his history loses its label. */
+async function renamePlanKey(from,to){
+  const p=planOf(from); if(!p) return;
+  p.k=to; await savePlans();
+  for(const e of S.t.exercises){
+    const d=exDays(e); if(!d.includes(from)) continue;
+    e.days=d.map(x=>x===from?to:x);
+  }
+  await saveTemplates();
+  for(let i=0;i<S.plan.length;i++) if(S.plan[i]===from) S.plan[i]=to;
+  await savePlan();
+  for(const en of S.entries){
+    if(!(en.plans||[]).includes(from)) continue;
+    en.plans=en.plans.map(x=>x===from?to:x);
+    await entryPut(en);
+  }
+  applyPlanTints();
+}
+
+function viewSession(M,raw){
+  setTab('settings');
+  const isNew=raw==='new';
+  const key=isNew?'':decodeURIComponent(raw||'');
+  const p=isNew?null:planOf(key);
+  if(!isNew&&!p){ nav('settings'); return; }
+  const used=isNew?0:planUseCount(key);
+  const mine=isNew?0:S.t.exercises.filter(e=>exDays(e).includes(key)).length;
+  const nextKey=()=>{ const t=new Set(planKeys());
+    for(const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if(!t.has(c)) return c; return ''; };
+  setBar(isNew?'New day':'Edit day','settings');
+  M.innerHTML=`
+    <div class="field"><label>Letter</label>
+      <input type="text" id="fK" value="${esc(isNew?nextKey():key)}" maxlength="2"
+        autocapitalize="characters" style="text-transform:uppercase" placeholder="E"></div>
+    <p class="cue" style="margin:-6px 2px 14px">The badge on the day, on your exercises and in your history.</p>
+    <div class="field"><label>Name</label>
+      <input type="text" id="fN" value="${esc(isNew?'':p.name)}" placeholder="e.g. Back &amp; Core"></div>
+    <div class="field"><label>Short label</label>
+      <input type="text" id="fS" value="${esc(isNew?'':(p.short||''))}" placeholder="e.g. Back"></div>
+    <p class="cue" style="margin:-6px 2px 18px">The short one goes under the big letter on the home screen.</p>
+    <button class="btn" id="bSave">${isNew?'Add Day':'Save Day'}</button>
+    ${isNew?'':`<button class="btn secondary" id="bDelP" style="margin-top:10px;color:var(--danger)">Delete Day</button>
+    <p class="cue" style="margin:8px 2px 24px">${used
+      ? used+' workout'+(used===1?' is':'s are')+' logged under '+esc(key)+
+        ', so it cannot be deleted — renaming it brings them along.'
+      : (mine?mine+' exercise'+(mine===1?' is':'s are')+' in it; they stay in your list.':'Nothing is in it yet.')}</p>`}`;
+
+  const doSave=async()=>{
+    const k=$('#fK').value.trim().toUpperCase();
+    const n=$('#fN').value.trim(), sh=$('#fS').value.trim();
+    if(!planKeyOk(k)){ alert('The letter must be one or two characters, starting with A–Z.'); return; }
+    if(!n){ alert('Give the day a name.'); return; }
+    if(k!==key&&planKeys().includes(k)){ alert('Day '+k+' already exists.'); return; }
+    if(isNew){
+      S.plans.push({k, name:n, short:sh||n});
+      await savePlans(); applyPlanTints();
+      toast('Day '+k+' added'); nav('settings'); return;
+    }
+    if(k!==key){
+      if(used&&!confirm('Rename '+key+' to '+k+'?\nThe '+used+' workout'+(used===1?'':'s')+
+        ' logged under it will be relabelled too.')) return;
+      await renamePlanKey(key,k);
+    }
+    const pp=planOf(k); pp.name=n; pp.short=sh||n;
+    await savePlans(); applyPlanTints();
+    toast('Saved'); nav('settings');
+  };
+  formBar(isNew?'New day':'Edit day','settings',doSave);
+  $('#bSave').onclick=doSave;
+  const bd=$('#bDelP');
+  if(bd) bd.onclick=async()=>{
+    if(used){ alert(key+' cannot be deleted while '+used+' workout'+(used===1?' is':'s are')+
+      ' logged under it. Rename it instead.'); return; }
+    if(plans().length<=1){ alert('Keep at least one day.'); return; }
+    if(!confirm('Delete day '+key+'?\n'+(mine?'Its '+mine+' exercise'+(mine===1?'':'s')+
+      ' stay in your list and can go in another day.':'Nothing is in it.'))) return;
+    S.plans=plans().filter(x=>x.k!==key); await savePlans();
+    for(const e of S.t.exercises){
+      const d=exDays(e); if(d.includes(key)) e.days=d.filter(x=>x!==key);
+    }
+    await saveTemplates();
+    for(let i=0;i<S.plan.length;i++) if(S.plan[i]===key) S.plan[i]=null;
+    await savePlan();
+    applyPlanTints(); toast('Deleted'); nav('settings');
+  };
 }
 
 function viewExercise(M,exId){
@@ -1303,7 +1423,7 @@ function viewExercise(M,exId){
     <div class="field"><label>Cue / machine setting (optional)</label><input type="text" id="fCue" value="${esc(w.cue)}" placeholder="e.g. seat position 4"></div>
     <div class="field"><label>Part of</label>
       <div class="btnrow" style="margin:0">
-        ${PLANS.map(p=>`<button class="togglechip ${p.k} ${exDays(w).includes(p.k)?'on':''}" data-k="${p.k}" style="flex:1">${p.k}</button>`).join('')}
+        ${plans().map(p=>`<button class="togglechip ${p.k} ${exDays(w).includes(p.k)?'on':''}" data-k="${p.k}" style="flex:1">${p.k}</button>`).join('')}
       </div></div>
     <div class="field"><label>Type</label><select id="fType">
       <option value="w">Weight + reps</option>
@@ -1326,7 +1446,7 @@ function viewExercise(M,exId){
     b.onclick=e=>{ e.preventDefault();
       const k=b.dataset.k, d=exDays(w).slice();
       const i=d.indexOf(k); if(i<0) d.push(k); else d.splice(i,1);
-      d.sort((x,y)=>PLANKEYS.indexOf(x)-PLANKEYS.indexOf(y));
+      d.sort((x,y)=>planKeys().indexOf(x)-planKeys().indexOf(y));
       w.days=d; b.classList.toggle('on',d.includes(k));
     };
   });
@@ -1576,7 +1696,47 @@ async function importData(ev){
 }
 
 /* ================= boot ================= */
+/* ================= the shell's height =================
+   Measured from visualViewport, not asked of CSS. And where the page does not
+   reach the foot of the screen — a top inset together with a view shorter
+   than the screen — no room is kept for a home indicator that is nowhere
+   near it, which otherwise leaves a dead band under the tab bar. */
+function fitShell(){
+  const root=document.documentElement;
+  const vv=window.visualViewport;
+  const h=Math.round(vv&&vv.height?vv.height:window.innerHeight);
+  if(h>0) root.style.setProperty('--vh',h+'px');
+  const cs=getComputedStyle(root);
+  const sat=parseFloat(cs.getPropertyValue('--sat'))||0;
+  const sab=parseFloat(cs.getPropertyValue('--sab'))||0;
+  const portrait=h>=window.innerWidth;
+  const short=Math.max(0,(screen&&screen.height?screen.height:h)-h);
+  const reaches=!(portrait&&short>2&&sat>2);
+  root.style.setProperty('--sabEff',(reaches?Math.min(sab,34):0)+'px');
+}
+function shellReadout(){
+  const cs=getComputedStyle(document.documentElement);
+  const nav=document.querySelector('nav.tabs'), nr=nav?nav.getBoundingClientRect():null;
+  const vv=window.visualViewport;
+  return ['vv '+(vv?Math.round(vv.width)+'x'+Math.round(vv.height):'—'),
+    'win '+window.innerWidth+'x'+window.innerHeight,
+    'scr '+screen.width+'x'+screen.height+' @'+(window.devicePixelRatio||1),
+    'sab '+(cs.getPropertyValue('--sab').trim()||'?')+' sat '+(cs.getPropertyValue('--sat').trim()||'?'),
+    'sabEff '+(cs.getPropertyValue('--sabEff').trim()||'?'),
+    'nav '+(nr?Math.round(nr.height)+' ends '+Math.round(nr.bottom):'—'),
+    'standalone '+(navigator.standalone?'yes':'no')].join(' · ');
+}
+
 (async function(){
+  fitShell();
+  window.addEventListener('load',fitShell);
+  window.addEventListener('resize',fitShell);
+  window.addEventListener('orientationchange',()=>setTimeout(fitShell,200));
+  if(window.visualViewport){
+    visualViewport.addEventListener('resize',fitShell);
+    visualViewport.addEventListener('scroll',fitShell);
+  }
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') fitShell(); });
   try{
     db=await openDB();
     await loadState();

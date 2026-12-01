@@ -122,7 +122,7 @@ const go = async (page, hash) => {
 
   // --- the build number ---
   await go(page, 'settings');
-  t.check('the build is shown', (await page.textContent('#main')).includes('Gym Trainer v12'));
+  t.check('the build is shown', (await page.textContent('#main')).includes('Gym Trainer v13'));
 
   // --- always dark ---
   t.check('dark whatever the phone says', await page.evaluate(() =>
