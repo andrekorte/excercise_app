@@ -1,10 +1,10 @@
-/* Strength Trainer service worker — offline shell.
+/* Yeah That's Gym App service worker — offline shell.
 
    The page itself is fetched network-first so that reopening the app while
    online always lands on the current build; the cached copy is the fallback
    when there is no network. Everything else stays cache-first, which is what
    makes the app usable with no signal. */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'strength-trainer-' + VERSION;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
