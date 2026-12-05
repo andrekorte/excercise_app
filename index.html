@@ -141,7 +141,39 @@ main{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:to
 .exrow{background:var(--surface); border-radius:12px; box-shadow:inset 0 0 0 1px var(--ring), var(--shadow); padding:12px 14px; margin-bottom:10px}
 .exrow.skipped .exbody{opacity:.35}
 .exrow .extitle{display:flex; align-items:center; gap:8px}
-.exrow .exname{font-weight:650; flex:1}
+.exrow .exname{font-weight:650; flex:1; display:flex; align-items:center; gap:6px;
+  text-align:left; background:none; border:0; padding:0; margin:0; font-family:inherit;
+  font-size:inherit; color:inherit; cursor:pointer; min-width:0}
+.exrow .exname span{overflow:hidden; text-overflow:ellipsis}
+.exrow .exname .hico{flex:none; color:var(--muted); margin-top:1px}
+.exrow .exname:active .hico{color:var(--accent)}
+
+/* the recent-weights sheet, opened from an exercise name mid-workout */
+.overlay.sheet{align-items:flex-end; justify-content:flex-end; padding:0;
+  background:rgba(0,0,0,.45)}
+.histcard{width:100%; max-width:560px; margin:0 auto; background:var(--surface); color:var(--ink);
+  border-radius:18px 18px 0 0; max-height:78%; display:flex; flex-direction:column;
+  padding:16px 16px calc(14px + var(--sab)); box-shadow:0 -8px 30px rgba(20,20,18,.18)}
+.histhead{display:flex; align-items:flex-start; gap:10px; flex:none}
+.histhead h3{margin:0; font-size:18px; font-weight:700; flex:1; line-height:1.3}
+.histhead .xbtn{flex:none; border:0; background:var(--page); color:var(--ink-2);
+  width:32px; height:32px; border-radius:999px; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center}
+.histsub{color:var(--ink-2); font-size:13.5px; margin:5px 0 10px; flex:none}
+.histsub b{color:var(--ink); font-weight:650}
+.histsub .up{color:var(--chart3); font-weight:650}
+.histsub .down{color:var(--chart2); font-weight:650}
+.histbody{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+  overscroll-behavior-y:contain}
+table.histtable{width:100%; border-collapse:collapse; font-size:15px}
+.histtable td{padding:9px 4px; border-top:1px solid var(--grid); vertical-align:baseline}
+.histtable tr:first-child td{border-top:0}
+.histtable td.l,.histtable td.v{text-align:right; white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.histtable td.v{color:var(--ink-2); width:1%; padding-left:12px}
+.histtable tr.today td{font-weight:650}
+.histtable tr.n td{border-top:0; padding:0 4px 9px; color:var(--muted); font-size:13px; font-style:italic}
+.histfoot{color:var(--muted); font-size:12.5px; margin-top:10px; text-align:center; flex:none}
 .cue{color:var(--muted); font-size:13px; margin-top:2px}
 .controls{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
 /* Weight, sets and reps share one row on a phone. The load gets the wider
@@ -426,7 +458,7 @@ a.plain{color:var(--accent); text-decoration:none; font-weight:600}
 
 <script>
 'use strict';
-const APP_VER='v66';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v67';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 const DB_NAME='shoulder-trainer', DB_VER=1;
 let db=null;
@@ -862,6 +894,7 @@ const ICONS={
   mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
   lotus:'<path d="M12 4c1.9 1.7 2.9 3.7 2.9 6S13.9 14.3 12 16c-1.9-1.7-2.9-3.7-2.9-6S10.1 5.7 12 4z"/><path d="M12 16c-2.4 0-4.4-1-6-3 2.6-1.2 4.6-.9 6 1 1.4-1.9 3.4-2.2 6-1-1.6 2-3.6 3-6 3z"/><path d="M4 18.5c2.4 1.7 5 2.5 8 2.5s5.6-.8 8-2.5"/>',
   bike:'<circle cx="5.5" cy="17.5" r="3.4"/><circle cx="18.5" cy="17.5" r="3.4"/><path d="m5.5 17.5 4.6-8.5h4.6l3.8 8.5"/><path d="M9 9h4.8"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/>',
   run:'<circle cx="15.5" cy="4.2" r="1.9"/><path d="M13.5 21.5 15 15l-3.2-2.6.9-4.9 3.3 3.4 3 .8"/><path d="M12.7 7.5 9 8.8l-1 3.2M11.8 12.4 7 16l-2.5 5.5"/>',
 };
 const ico=(n,s=20,w=2)=>'<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICONS[n]+'</svg>';
@@ -887,6 +920,66 @@ async function openVideo(ex){
     const a=document.createElement('a'); a.className='ytlink'; a.href=ex.youtube; a.target='_blank'; a.rel='noopener';
     a.textContent='Open in YouTube ↗'; ov.appendChild(a);
   }
+  document.body.appendChild(ov);
+}
+/* Every time an exercise has been logged, newest first. Read straight off the
+   entries rather than out of progressSeries, so a band colour or a bodyweight
+   hold has a history too — not only the loads that happen to trend as numbers. */
+function exerciseLog(name){
+  const out=[];
+  for(const e of S.entries){                    /* already newest first */
+    if(e.type!=='workout') continue;
+    for(const x of e.exercises||[]){
+      if(x.name!==name||x.skipped) continue;
+      out.push({date:e.date, load:fmtLoad(x.load,x.level||x.place), vol:fmtVol(x),
+        num:loadNum(x.load), kind:x.load?x.load.kind:null,
+        place:x.place?x.place.name:(x.level?x.level.name:null), note:(e.note||'').trim()});
+    }
+  }
+  return out;
+}
+/* "7.5 kg · ▲ 2.5 since 27 Oct" — only where the comparison is honest: the same
+   unit throughout, and the same place, or no places at all. A machine notch
+   next to a dumbbell is not a 45 kg improvement. */
+function logTrend(rows){
+  if(rows.length<2) return '';
+  const newest=rows[0], oldest=rows[rows.length-1];
+  if(newest.num==null||oldest.num==null) return '';
+  if(!rows.every(r=>r.kind===newest.kind&&r.place===newest.place)) return '';
+  const d=Math.round((newest.num-oldest.num)*100)/100;
+  if(!d) return ' · same as '+esc(fmtDate(oldest.date));
+  const unit=newest.kind==='machine'?' level':(newest.kind==='bandKg'||newest.kind==='kg'?' kg':'');
+  return ' · <span class="'+(d>0?'up':'down')+'">'+(d>0?'▲':'▼')+' '+Math.abs(d)+unit+
+    '</span> since '+esc(fmtDate(oldest.date));
+}
+const HIST_ROWS=14;       /* a couple of months of a twice-weekly exercise */
+/* What he lifted last time, reachable mid-set without leaving the workout. */
+function openHistory(name){
+  closeOverlay();
+  /* a sheet at the foot of the screen is no use behind the keyboard */
+  if(document.activeElement&&document.activeElement.blur) document.activeElement.blur();
+  const all=exerciseLog(name), rows=all.slice(0,HIST_ROWS);
+  const ov=document.createElement('div'); ov.className='overlay sheet'; overlayEl=ov;
+  ov.addEventListener('click',e=>{ if(e.target===ov) closeOverlay(); });
+  const card=document.createElement('div'); card.className='histcard';
+  const sub=all.length
+    ? 'Last <b>'+esc(all[0].load)+'</b> · '+esc(all[0].vol)+logTrend(all)
+    : 'No sessions logged yet — this will fill up as you go.';
+  card.innerHTML='<div class="histhead"><h3>'+esc(name)+'</h3>'+
+      '<button class="xbtn" aria-label="Close">'+ico('x',17)+'</button></div>'+
+    '<p class="histsub">'+sub+'</p>'+
+    '<div class="histbody">'+(all.length
+      ? '<table class="histtable">'+rows.map(r=>
+          '<tr'+(r.date===todayStr()?' class="today"':'')+'><td>'+esc(fmtDate(r.date))+'</td>'+
+          '<td class="l">'+esc(r.load)+'</td><td class="v">'+esc(r.vol)+'</td></tr>'+
+          (r.note?'<tr class="n"><td colspan="3">'+esc(r.note)+'</td></tr>':'')).join('')+
+        '</table>'
+      : '')+'</div>'+
+    (all.length>rows.length
+      ? '<p class="histfoot">Showing '+rows.length+' of '+all.length+' sessions.</p>'
+      : (all.length>1?'<p class="histfoot">'+all.length+' sessions logged.</p>':''));
+  card.querySelector('.xbtn').onclick=closeOverlay;
+  ov.appendChild(card);
   document.body.appendChild(ov);
 }
 function closeOverlay(){ if(overlayEl){ if(overlayEl._url) URL.revokeObjectURL(overlayEl._url); overlayEl.remove(); overlayEl=null; } }
@@ -1322,7 +1415,7 @@ function viewCapture(M,sessionKey,editId){
     const hasVid=x.videoId||ytId(x.youtube);
     row.innerHTML=`<div class="extitle">
         ${isEdit?'':'<button class="donebtn" title="Mark done">'+ico('check',18)+'</button>'}
-        <span class="exname">${esc(x.name)}</span>
+        <button type="button" class="exname" title="Recent weights"><span>${esc(x.name)}</span>${ico('clock',15)}</button>
         ${preSaved.has(x.name)&&!isEdit?'<span class="savedtag">'+
           (preSets.get(x.name)&&preSets.get(x.name)<Math.max(1,Math.round(x.sets)||1)
             ? preSets.get(x.name)+' set'+(preSets.get(x.name)===1?'':'s')+' saved'
@@ -1334,6 +1427,7 @@ function viewCapture(M,sessionKey,editId){
       <div class="exbody"><div class="controls"></div>
         ${isEdit?'':'<div class="setbar"><span class="setmarks"></span><button class="setbtn">Set done</button></div>'}
       </div>`;
+    row.querySelector('.exname').onclick=()=>openHistory(x.name);
     if(hasVid) row.querySelector('.videobtn').onclick=()=>openVideo(x);
     const doneB=row.querySelector('.donebtn');
     const setB=row.querySelector('.setbtn'), marksEl=row.querySelector('.setmarks');
