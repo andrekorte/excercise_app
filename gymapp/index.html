@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Yeah That's Gym App</title>
+<title>Gym App</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -331,7 +331,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 
 <script>
 'use strict';
-const APP_VER='v2';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v3';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 /* The store keeps the name it was created with. Browser storage belongs to the
    whole site rather than to one folder, so leaving these alone is what lets the
@@ -819,7 +819,7 @@ function render(){
 /* ================= views ================= */
 let justSaved=null;          /* set by a save, consumed by the next home screen */
 function viewHome(M){
-  setBar("Yeah That's Gym App"); setTab('home');
+  setBar('Gym App'); setTab('home');
   const wc=weekCount();
   M.innerHTML=`
     <button class="btn" id="bCap">${ico('plus',18)} Capture Workout</button>
@@ -1521,7 +1521,7 @@ function viewSettings(M){
     <p class="cue" style="margin:4px 2px 6px">Your data lives only on this phone. Export regularly as a backup (videos are not included in exports).</p>
     <input type="file" id="fImp" accept="application/json,.json" class="hidden">
     <div class="sectionlabel">Version</div>
-    <p class="cue" style="margin:4px 2px 6px">Yeah That's Gym App ${APP_VER}. If a change I asked for is missing, close the app
+    <p class="cue" style="margin:4px 2px 6px">Gym App ${APP_VER}. If a change I asked for is missing, close the app
       from the app switcher, open it, then close and open it once more.</p>
     <p class="cue" id="shellInfo" style="margin:4px 2px 6px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;word-break:break-word"></p>`;
   M.appendChild(bk);
@@ -2248,7 +2248,7 @@ async function exportData(){
   const name='strength-trainer-backup-'+todayStr()+'.json';
   const file=new File([json],name,{type:'application/json'});
   if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
-    try{ await navigator.share({files:[file],title:"Yeah That's Gym App backup"}); return; }catch(e){ if(e.name==='AbortError') return; }
+    try{ await navigator.share({files:[file],title:'Gym App backup'}); return; }catch(e){ if(e.name==='AbortError') return; }
   }
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
@@ -2259,7 +2259,7 @@ async function importData(ev){
   const f=ev.target.files[0]; ev.target.value=''; if(!f) return;
   let data;
   try{ data=JSON.parse(await f.text()); }catch(e){ alert('That file is not a valid backup.'); return; }
-  if(!data||data.app!=='strength-trainer'||!data.templates||!Array.isArray(data.entries)){ alert("That file is not a Yeah That's Gym App backup."); return; }
+  if(!data||data.app!=='strength-trainer'||!data.templates||!Array.isArray(data.entries)){ alert('That file is not a Gym App backup.'); return; }
   if(!confirm('Import backup from '+(data.exportedAt||'unknown date').slice(0,10)+'?\nThis REPLACES your exercises and all '+S.entries.length+' current entries with the '+data.entries.length+' entries in the backup.')) return;
   await kvSet('templates',data.templates);
   if(typeof data.about==='string') await kvSet('aiAbout',data.about);

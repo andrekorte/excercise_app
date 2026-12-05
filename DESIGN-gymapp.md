@@ -1,4 +1,4 @@
-# Yeah That's Gym App — what it is and how it differs
+# Gym App — what it is and how it differs
 
 A workout tracker for my wife, at `/gymapp/`. It is the core of the Shoulder
 Trainer and nothing else: capture a session, see the weights go up. Red on
@@ -12,7 +12,7 @@ shared keeps working.
 All three are served from one origin, so browser storage would be shared if
 they did not keep apart on purpose:
 
-| | Shoulder Trainer | Gym Trainer | Yeah That's Gym App |
+| | Shoulder Trainer | Gym Trainer | Gym App |
 |---|---|---|---|
 | path | `/` | `/gym/` | `/gymapp/` |
 | IndexedDB | `shoulder-trainer` | `gym-trainer` | `strength-trainer` |

@@ -28,9 +28,9 @@ const ratio = (a, b) => {
 
   /* ---------- it is hers, and it is named ---------- */
   t.check('the bar carries the name',
-    (await page.textContent('#appbar h1')) === "Yeah That's Gym App");
-  t.check('so does the page title', (await page.title()) === "Yeah That's Gym App");
-  t.check('the home-screen name is the short one',
+    (await page.textContent('#appbar h1')) === 'Gym App');
+  t.check('so does the page title', (await page.title()) === 'Gym App');
+  t.check('and the name under the home-screen icon matches it',
     (await page.getAttribute('meta[name="apple-mobile-web-app-title"]', 'content')) === 'Gym App');
   t.check('its data store is its own, and is not renamed with the app',
     (await page.evaluate(() => DB_NAME)) === 'strength-trainer');
