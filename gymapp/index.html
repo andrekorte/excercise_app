@@ -331,7 +331,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 
 <script>
 'use strict';
-const APP_VER='v3';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v4';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 /* The store keeps the name it was created with. Browser storage belongs to the
    whole site rather than to one folder, so leaving these alone is what lets the
@@ -1804,7 +1804,13 @@ function viewExercise(M,sess,exId){
     <button class="btn" id="bSave">${isNew?'Add Exercise':'Save Exercise'}</button>
     ${isNew?'':'<button class="btn danger" id="bDel" style="margin-top:10px">Delete Exercise</button>'}
     ${isNew?'':'<p class="cue" style="margin:8px 2px 6px">Deleting takes it out of your list and every session. '+
-      'Past workouts keep it either way. To take it out of one session only, turn that session off above.</p>'}`;
+      'Past workouts keep it either way. To take it out of one session only, turn that session off above.</p>'+
+      '<div class="sectionlabel">History</div>'+
+      '<p class="cue" id="histNote" style="margin:4px 2px 8px"></p>'+
+      '<div class="field hidden" id="mergeField"></div>'+
+      '<button class="btn secondary" id="bMerge">Merge another exercise into this one</button>'+
+      '<p class="cue" style="margin:8px 2px 6px">For when the same exercise ended up under two names — '+
+      'a rename done before the app carried the history across, or a second copy typed by hand.</p>'}`;
   $('#fKind').value=w.load.kind; $('#fMode').value=w.mode;
   const sessNote=()=>{ const n=inSess.size;
     $('#sessNote').textContent=n
@@ -1899,6 +1905,8 @@ function viewExercise(M,sess,exId){
       alert('There is already an exercise called '+w.name+'. Names identify an exercise, '+
         'so two with the same name would share one history.'); return;
     }
+    /* the log is keyed by name, so the past has to come along */
+    const renamed=(!isNew&&ex.name&&ex.name!==w.name)?await renameInLog(ex.name,w.name):0;
     S.library[w.id]=w;
     for(const k of allSessionKeys()){
       const items=S.templates[k].items||(S.templates[k].items=[]);
@@ -1910,10 +1918,60 @@ function viewExercise(M,sess,exId){
     /* everything logged before today was done at home, so the existing line
        stays in one piece rather than starting over */
     if(stamp) await stampPlaceHistory(w.name);
-    toast('Saved'); nav('settings');
+    toast(renamed?'Renamed · '+renamed+' session'+(renamed===1?'':'s')+' came with it':'Saved');
+    nav('settings');
   };
   formBar((isNew?'New exercise':'Edit exercise')+' · '+sess,'settings',doSave);
   $('#bSave').onclick=doSave;
+  /* ---- merging a second name's history into this one ---- */
+  const bMerge=$('#bMerge');
+  if(bMerge){
+    const counts=()=>loggedNames();
+    const paint=()=>{
+      const n=counts().get(w.name)||0;
+      $('#histNote').textContent=n
+        ? n+' session'+(n===1?'':'s')+' logged under this name.'
+        : 'Nothing logged under this name yet.';
+    };
+    paint();
+    bMerge.onclick=()=>{
+      const all=counts();
+      const opts=[...all.entries()].filter(([n])=>n!==w.name)
+        .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+      if(!opts.length){ alert('There is no other exercise in your log to merge in.'); return; }
+      const box=$('#mergeField'); box.classList.remove('hidden'); bMerge.classList.add('hidden');
+      box.innerHTML='<label>Merge which exercise into '+esc(w.name)+'?</label>'+
+        '<select id="fMerge"><option value="">Choose exercise…</option>'+
+        opts.map(([n,c],i)=>'<option value="'+i+'">'+esc(n)+' · '+c+' session'+(c===1?'':'s')+
+          (libFind(n)?'':' · not in your list')+'</option>').join('')+'</select>';
+      $('#fMerge').onchange=async ev=>{
+        const pick=opts[+ev.target.value]; if(!pick) return;
+        const [from,count]=pick;
+        const src=libFind(from), where=src?sessionsWith(src.id):[];
+        if(!confirm('Merge "'+from+'" into "'+w.name+'"?\n\n'+
+          count+' session'+(count===1?'':'s')+' logged as "'+from+'" will be relisted as "'+w.name+
+          '", so they trend as one exercise.'+
+          (src?'\n\n"'+from+'" also comes out of your exercise list'+
+               (where.length?' and out of '+where.join(', '):'')+'.':'')+
+          '\n\nThis cannot be undone.')){
+          ev.target.value=''; return;
+        }
+        const moved=await renameInLog(from,w.name);
+        if(src){
+          if(src.videoId) await videoDel(src.videoId).catch(()=>{});
+          delete S.library[src.id];
+          for(const k of allSessionKeys()){
+            const items=S.templates[k].items||[];
+            const at=items.indexOf(src.id); if(at>=0) items.splice(at,1);
+          }
+          await saveTemplates();
+        }
+        box.classList.add('hidden'); box.innerHTML=''; bMerge.classList.remove('hidden');
+        paint();
+        toast(moved+' session'+(moved===1?'':'s')+' merged in');
+      };
+    };
+  }
   const bDel=$('#bDel');
   if(bDel) bDel.onclick=async()=>{
     const where=sessionsWith(w.id);
@@ -1928,6 +1986,50 @@ function viewExercise(M,sess,exId){
     }
     await saveTemplates(); toast('Deleted'); nav('settings');
   };
+}
+
+/* ============ one exercise, one name ============
+   An entry keeps the exercise's name as a snapshot, and everything that reads
+   the log — the charts, the history sheet, the report — groups by that name.
+   So renaming an exercise used to leave its whole past behind under the old
+   name, as a second exercise nobody could reach. The name now moves with it. */
+
+/* every exercise name that appears in the log, and how many sessions it has */
+function loggedNames(){
+  const m=new Map();
+  for(const e of S.entries){
+    if(e.type!=='workout') continue;
+    for(const x of e.exercises||[]) if(!x.skipped) m.set(x.name,(m.get(x.name)||0)+1);
+  }
+  return m;
+}
+/* Rewrite one name to another across the whole log. Where a single day holds
+   both names — only possible when two exercises are being merged — the two
+   rows become one, and the one that was worked harder is the one that stays. */
+async function renameInLog(from,to){
+  if(!from||!to||from===to) return 0;
+  let n=0;
+  for(const e of S.entries){
+    if(e.type!=='workout') continue;
+    const src=(e.exercises||[]).filter(x=>x.name===from);
+    if(!src.length) continue;
+    for(const x of src){
+      const twin=e.exercises.find(y=>y!==x&&y.name===to);
+      if(!twin){ x.name=to; n++; continue; }
+      const did=r=>(r.skipped?0:(Math.round(r.sets)||0));
+      if(did(x)>did(twin)){ Object.assign(twin,x,{name:to}); }
+      e.exercises.splice(e.exercises.indexOf(x),1);
+      n++;
+    }
+    await entryPut(e);
+  }
+  /* a workout in progress names its rows too */
+  const d=readDraft();
+  if(d&&d.ex&&d.ex[from]!==undefined){
+    if(d.ex[to]===undefined) d.ex[to]=d.ex[from];
+    delete d.ex[from]; writeDraft(d);
+  }
+  return n;
 }
 
 /* ============ progress chart ============ */
