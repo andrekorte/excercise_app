@@ -290,10 +290,11 @@ details.datatable td,details.datatable th{padding:5px 6px; border-top:1px solid 
   font-family:inherit; font-weight:700; font-size:11.5px; letter-spacing:.02em;
   box-shadow:inset 0 0 0 1px var(--ring); cursor:pointer}
 .dbtn.on{box-shadow:none}
-.cellv{border:0; background:none; font:inherit; color:var(--accent); font-weight:650; cursor:pointer;
+.cellv,.cellw{border:0; background:none; font:inherit; color:var(--accent); font-weight:650; cursor:pointer;
   padding:3px 2px; min-width:34px; text-align:right; text-decoration:underline;
   text-decoration-style:dotted; text-underline-offset:3px; font-variant-numeric:tabular-nums}
-.cellv:active{opacity:.6}
+.cellw{text-align:left; min-width:0; font-variant-numeric:normal}
+.cellv:active,.cellw:active{opacity:.6}
 input.celledit{width:78px; padding:5px 8px; font:inherit; font-size:15px; font-weight:650;
   text-align:right; border:0; border-radius:8px; background:var(--raised); color:var(--ink);
   box-shadow:inset 0 0 0 1.5px var(--accent); font-variant-numeric:tabular-nums}
@@ -331,7 +332,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 
 <script>
 'use strict';
-const APP_VER='v4';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v5';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 /* The store keeps the name it was created with. Browser storage belongs to the
    whole site rather than to one folder, so leaving these alone is what lets the
@@ -2115,6 +2116,34 @@ async function applyCellEdit(series,date,field,value){
   if(e.date>=latestWorkoutDate()) await syncDefaults(e.exercises);
   return true;
 }
+/* Correct which place a session was done at. Only the label moves: the weight,
+   sets and reps stay exactly as they were logged, and the stored defaults are
+   left alone — this is a bookkeeping fix, not a workout. */
+async function applyPlaceEdit(series,date,placeName){
+  const e=S.entries.find(x=>x.type==='workout'&&x.date===date);
+  const ex=e&&e.exercises.find(x=>x.name===series);
+  if(!ex) return false;
+  const list=placesFor(series)||[];
+  const i=list.findIndex(p=>p.name===placeName);
+  if(i<0) return false;
+  ex.place={i,name:placeName};
+  await saveEntry(e);
+  return true;
+}
+/* A phone has no room for a dropdown in a table cell, so the cell steps to the
+   next place on each tap. Two taps at most to reach any of three, and tapping
+   on round puts it back. */
+async function cyclePlace(btn,series){
+  const list=placesFor(series)||[];
+  if(list.length<2) return;
+  const at=list.findIndex(o=>o.name===btn.textContent.trim());
+  const next=list[at<0?0:(at+1)%list.length];
+  if(!(await applyPlaceEdit(series,btn.dataset.d,next.name))){
+    alert('Could not find that session.'); return;
+  }
+  toast('Moved to '+next.name);
+  rerender();
+}
 function startCellEdit(btn,series){
   const back=rerender;
   const inp=document.createElement('input');
@@ -2180,17 +2209,26 @@ function chartBox(name,pts){
   const cell=(p,f,v)=>`<td><button class="cellv" data-d="${p.date}" data-f="${f}">${v}</button></td>`;
   /* a level is a name picked during the workout, not a number to overtype */
   const flat=(v)=>`<td>${esc(String(v))}</td>`;
+  /* Where is editable whenever the exercise varies by place, even if every
+     session so far was logged at the same one — mislabelling it is exactly
+     the case that needs correcting */
+  const placeOpts=placesFor(name);
+  const showWhere=!!(split||placeOpts);
+  const wcell=p=>!showWhere?''
+    :(placeOpts&&placeOpts.length>1
+      ? `<td><button class="cellw" data-d="${p.date}">${esc(p.place||'—')}</button></td>`
+      : flat(p.place||''));
   dt.innerHTML=isPair
     ? '<summary>Show data</summary><table><tr><th>Date</th><th>Time</th><th>When</th><th>'+esc(unit)+
       '</th><th>'+esc(repLabel)+'</th></tr>'+
       pts.map(p=>`<tr><td>${esc(fmtDate(p.date))}</td><td>${esc(p.time||'')}</td>`+
         `<td>${esc(p.tag||'')}</td>${flat(p.value+'/'+p.low)}${flat(p.reps==null?'—':p.reps)}</tr>`)
         .reverse().join('')+'</table>'
-    : '<summary>Show data</summary><table><tr><th>Date</th>'+(split?'<th>Where</th>':'')+
+    : '<summary>Show data</summary><table><tr><th>Date</th>'+(showWhere?'<th>Where</th>':'')+
       '<th>'+esc(isLevel?'Level':unit)+'</th>'+
       (split?'<th>'+esc(pts[0].mode==='secs'?'sec':'reps')+'</th>':'')+
       (dual?'<th>'+esc(repLabel)+'</th>':'')+'</tr>'+
-      pts.map(p=>`<tr><td>${esc(fmtDate(p.date))}</td>${split?flat(p.place||''):''}${
+      pts.map(p=>`<tr><td>${esc(fmtDate(p.date))}</td>${wcell(p)}${
         isLevel?flat(p.levelName):(p.none?flat(0):cell(p,'value',p.value))}${
         split?cell(p,'reps',p.reps==null?'—':p.reps):''}${
         dual?(isLevel?flat(p.reps==null?'—':p.reps):cell(p,'reps',p.reps==null?'—':p.reps)):''}</tr>`)
@@ -2203,6 +2241,11 @@ function chartBox(name,pts){
   dt.querySelectorAll('.cellv').forEach(btn=>{
     btn.onclick=isMed?()=>nav('medlog/'+btn.dataset.d):()=>startCellEdit(btn,name);
   });
+  dt.querySelectorAll('.cellw').forEach(btn=>{ btn.onclick=()=>cyclePlace(btn,name); });
+  if(showWhere&&placeOpts&&placeOpts.length>1) dt.insertAdjacentHTML('beforeend',
+    '<p class="cue" style="margin:8px 2px 0">Tap a weight or a rep count to correct it. '+
+    'Tap <b>Where</b> to move that session to the next place — '+esc(placeOpts.map(o=>o.name).join(' → '))+
+    ' — leaving the numbers as they were logged.</p>');
   if(isPair){
     dt.querySelectorAll('tbody tr, table tr').forEach((tr,i)=>{
       if(i===0) return;                                   /* the header */
