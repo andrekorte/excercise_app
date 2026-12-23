@@ -459,7 +459,7 @@ a.plain{color:var(--accent); text-decoration:none; font-weight:600}
 
 <script>
 'use strict';
-const APP_VER='v69';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v70';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 const DB_NAME='shoulder-trainer', DB_VER=1;
 let db=null;
@@ -627,6 +627,7 @@ async function loadState(){
   if(!S.places){ S.places=PLACES_DEFAULT.slice(); await savePlaces(); }
   await migratePlaces(t);
   S.plan=(await kvGet('weekPlan'))||[null,null,null,null,null,null,null];
+  S.reportName=(await kvGet('reportName'))||'';
   await seedHistory();
   S.entries=(await entryAll()).sort((a,b)=> (b.date.localeCompare(a.date)) || (b.createdAt-a.createdAt));
   // one-workout-per-day model: legacy entries carry a single `session`
@@ -1988,9 +1989,12 @@ function viewSettings(M){
   M.appendChild(pl);
 
   const bk=document.createElement('div');
-  bk.innerHTML=`<div class="sectionlabel">Physio report</div>
-    <button class="btn secondary" id="bRep">Open report for physio</button>
-    <p class="cue" style="margin:6px 2px 4px">Programme, session log, progression, charts and full data — emailed as one file.</p>
+  bk.innerHTML=`<div class="sectionlabel">Progress report</div>
+    <div class="field"><label>Your name on the report</label>
+      <input type="text" id="fWho" value="${esc(S.reportName||'')}" placeholder="e.g. André Korte"></div>
+    <p class="cue" style="margin:-8px 2px 10px">Heads the report and names the file, so it reads as a
+      document about you rather than an anonymous export. Leave it blank to leave it off.</p>
+    <button class="btn secondary" id="bRep2">Open progress report</button>
     <div class="sectionlabel">Backup</div>
     <div class="btnrow"><button class="btn secondary" id="bExp">Export data</button><button class="btn secondary" id="bImp">Import</button></div>
     <p class="cue" style="margin:4px 2px 6px">Your data lives only on this phone. Export regularly as a backup (videos are not included in exports).</p>
@@ -2001,7 +2005,9 @@ function viewSettings(M){
     <p class="cue" id="shellInfo" style="margin:4px 2px 6px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;word-break:break-word"></p>`;
   M.appendChild(bk);
   { const si=$('#shellInfo'); if(si) si.textContent=shellReadout(); }
-  $('#bRep').onclick=()=>nav('report');
+  $('#bRep2').onclick=()=>nav('report');
+  { const w=$('#fWho');
+    if(w) w.onchange=async()=>{ S.reportName=w.value.trim(); await kvSet('reportName',S.reportName); }; }
   $('#bExp').onclick=exportData;
   $('#bImp').onclick=()=>$('#fImp').click();
   $('#fImp').onchange=importData;
@@ -2642,6 +2648,15 @@ function progressSeries(){
 }
 function viewProgress(M,selRaw){
   setBar('Progress'); setTab('progress');
+  /* the report lives here rather than at the foot of the Exercises tab, where
+     it could not be found: this screen is already "how am I doing", and the
+     report is the same question asked on someone else's behalf */
+  const rep=document.createElement('button');
+  rep.className='btn secondary'; rep.id='bReport';
+  rep.innerHTML=ico('note',16)+' Report for physio';
+  rep.style.marginBottom='16px';
+  rep.onclick=()=>nav('report');
+  M.appendChild(rep);
   const series=progressSeries();
   if(!series.size){
     M.innerHTML='<p class="empty">Once you’ve captured workouts with weighted exercises, your weight progress per exercise shows up here.</p>';
@@ -4145,535 +4160,336 @@ function viewBPLog(M,date){
   M.appendChild(tr);
 }
 
-/* ================= physio report ================= */
+/* ================= progress report =================
+   Two sections and nothing else: the programme he is on now, and what the load
+   has done week by week on each exercise in it. What the report used to carry
+   besides those — a summary pinned to the last appointment, every session in a
+   log, 300-odd rows of full data, his own notes quoted back at him — is gone.
+   A clinician was scrolling past all of it to reach the numbers, and exercises
+   he had stopped doing months ago were leading the thing. */
+const REPORT_WEEKS=12;                 /* how many week columns the table carries */
+/* the Monday of that date's week, so a week is a column whatever day he trained */
+function weekOf(iso){
+  const d=new Date(iso+'T00:00');
+  d.setDate(d.getDate()-((d.getDay()+6)%7));
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+const weekLabel=iso=>{ const d=new Date(iso+'T00:00'); return d.getDate()+'/'+(d.getMonth()+1); };
+const PROG_UNIT={kg:'kg', bandKg:'kg band', machine:'level'};
+/* What progress is measured in for this exercise. A weight where there is one;
+   where the load cannot move — a coloured band, bodyweight — the reps or the
+   hold are what grow, so those are what the column tracks. */
+function progMetric(x){
+  if(isNumLoad(x.load)) return {unit:PROG_UNIT[x.load.kind]||'kg', value:loadNum(x.load)};
+  const base=(x.load&&x.load.kind==='bandColor')?((x.load.value||'band')+' band'):'bodyweight';
+  const r=parseFloat(x.reps);
+  return {unit:base+(x.mode==='secs'?' · sec':' · reps'), value:isNaN(r)?null:r};
+}
+const progChange=r=>r.change==null?'—'
+  :(r.change>0?'▲ '+r.change:(r.change<0?'▼ '+Math.abs(r.change):'no change'));
+
+function reportModel(){
+  const workouts=[...S.entries].filter(e=>e.type==='workout')
+    .sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt-b.createdAt);
+  const from=workouts.length?workouts[0].date:todayStr();
+  const to=workouts.length?workouts[workouts.length-1].date:todayStr();
+  const days=Math.max(1,Math.round((new Date(to)-new Date(from))/86400000)+1);
+  const perWeek=workouts.length/(days/7);
+
+  /* one: the programme as it stands, in the order the app lists it */
+  const programme=sessionKeys().map(k=>({
+    key:k, name:sessName(k), days:planDaysFor(k),
+    rows:(S.templates[k].exercises||[]).flatMap(tmplRows)
+  })).filter(p=>p.rows.length);
+
+  /* the weeks the columns cover, oldest first, ending with the current one */
+  const weeks=[]; {
+    const end=new Date(weekOf(todayStr())+'T00:00');
+    for(let i=REPORT_WEEKS-1;i>=0;i--){
+      const d=new Date(end); d.setDate(d.getDate()-i*7);
+      weeks.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+
+        String(d.getDate()).padStart(2,'0'));
+    }
+  }
+
+  /* two: a line per exercise, or per place where it varies by place — and only
+     for exercises in the programme, which is what keeps work he has stopped
+     doing out of the report */
+  const inProg=new Set(), order=[];
+  for(const p of programme) for(const r of p.rows)
+    if(!inProg.has(r.name)){ inProg.add(r.name); order.push({session:p.key, name:r.name}); }
+
+  const byName=new Map();
+  for(const e of workouts) for(const x of e.exercises||[]){
+    if(x.skipped||!inProg.has(x.name)) continue;
+    const met=progMetric(x);
+    if(met.value==null) continue;
+    let places=byName.get(x.name);
+    if(!places){ places=new Map(); byName.set(x.name,places); }
+    const pk=x.place?x.place.name:'';
+    let rec=places.get(pk);
+    if(!rec){ rec={place:x.place?x.place.name:null, start:met.value, startUnit:met.unit,
+      first:e.date, byWeek:new Map(), unit:met.unit, last:met.value, sessions:0}; places.set(pk,rec); }
+    rec.sessions++; rec.unit=met.unit; rec.last=met.value;
+    rec.byWeek.set(weekOf(e.date),met.value);   /* ascending, so the week's last wins */
+  }
+
+  const prog=[];
+  for(const o of order){
+    const places=byName.get(o.name); if(!places) continue;
+    for(const rec of places.values()){
+      /* a kg reading next to a machine notch is not a 45 kg improvement */
+      const mixed=rec.startUnit!==rec.unit;
+      prog.push({session:o.session, name:o.name, place:rec.place, unit:rec.unit,
+        start:rec.start, first:rec.first, sessions:rec.sessions, mixed,
+        cells:weeks.map(w=>rec.byWeek.has(w)?rec.byWeek.get(w):null),
+        change:mixed?null:Math.round((rec.last-rec.start)*100)/100});
+    }
+  }
+  /* logged, but no longer part of the programme: counted, never listed */
+  const logged=new Set();
+  for(const e of workouts) for(const x of e.exercises||[]) if(!x.skipped) logged.add(x.name);
+  const dropped=[...logged].filter(n=>!inProg.has(n)).length;
+
+  return {workouts, from, to, perWeek, programme, weeks, prog, dropped,
+    raised:prog.filter(r=>r.change>0).length,
+    who:(S.reportName||'').trim()};
+}
+
 const RCSS=`
 *{box-sizing:border-box}
-body{background:#fff;color:#12181a;margin:0;padding:26px 22px 44px;
- font:15px/1.55 -apple-system,"Helvetica Neue",Arial,sans-serif}
-.sheet{max-width:820px;margin:0 auto}
-h1{font-size:24px;margin:0;font-weight:700;letter-spacing:-.01em}
-h2{font-size:18px;margin:0;font-weight:700}
-h3{font-size:14px;margin:0 0 8px;font-weight:700}
-p{margin:0}
-.eyebrow{font-size:11px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:#0e5a5f;margin-bottom:8px}
-.masthead{border-bottom:2px solid #c3cfcc;padding-bottom:20px}
-.sub{color:#43524f;margin-top:6px;font-size:14px}
-.meta{display:flex;flex-wrap:wrap;gap:14px 30px;margin-top:18px;padding:0;list-style:none}
-.meta dt{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#71827e}
-.meta dd{margin:2px 0 0;font-size:13.5px;font-family:ui-monospace,Menlo,monospace}
-.stats{display:flex;gap:1px;background:#dde4e2;border:1px solid #dde4e2;margin:26px 0 4px}
-.stat{background:#fff;padding:12px 15px;flex:1}
-.stat .n{font-family:ui-monospace,Menlo,monospace;font-size:21px;font-variant-numeric:tabular-nums}
-.stat .l{font-size:10.5px;color:#71827e;margin-top:4px;letter-spacing:.05em;text-transform:uppercase;font-weight:700}
-.stat.flag .n{color:#9a5b12}
-section{margin-top:34px}
-.shead{display:flex;align-items:baseline;gap:11px;border-bottom:1px solid #c3cfcc;padding-bottom:7px;margin-bottom:14px}
-.snum{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#0e5a5f}
-.hint{margin-left:auto;font-size:12px;color:#71827e}
-table{width:100%;border-collapse:collapse;font-size:13px}
-caption{text-align:left;font-weight:700;font-size:13.5px;padding:13px 0 6px}
+body{background:#fff;color:#12181a;margin:0;padding:24px 20px 40px;
+ font:14px/1.5 -apple-system,"Helvetica Neue",Arial,sans-serif}
+.sheet{max-width:860px;margin:0 auto}
+h1{font-size:23px;margin:0;font-weight:700;letter-spacing:-.01em}
+h2{font-size:16px;margin:0;font-weight:700}
+.eyebrow{font-size:10.5px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:#0e5a5f;margin-bottom:7px}
+.masthead{border-bottom:2px solid #c3cfcc;padding-bottom:16px}
+.sub{color:#43524f;margin:6px 0 0;font-size:13px}
+.meta{display:flex;flex-wrap:wrap;gap:10px 26px;margin:14px 0 0;padding:0;list-style:none}
+.meta dt{font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#71827e}
+.meta dd{margin:2px 0 0;font-size:13px;font-family:ui-monospace,Menlo,monospace}
+section{margin-top:26px}
+.shead{display:flex;align-items:baseline;gap:10px;border-bottom:1px solid #c3cfcc;padding-bottom:6px;margin-bottom:12px}
+.snum{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#0e5a5f}
+.hint{margin-left:auto;font-size:11.5px;color:#71827e;text-align:right}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+caption{text-align:left;font-weight:700;font-size:13px;padding:12px 0 5px}
 caption .code{font-family:ui-monospace,Menlo,monospace;color:#0e5a5f;margin-right:7px}
-tr.rest td{color:#8a9490}
-th{font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:#71827e;text-align:left;
- font-weight:700;border-bottom:1px solid #c3cfcc;padding:6px 9px 6px 0}
-td{padding:6px 9px 6px 0;border-bottom:1px solid #dde4e2;vertical-align:top}
+caption .days{font-weight:600;color:#71827e;margin-left:6px}
+th{font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:#71827e;text-align:left;
+ font-weight:700;border-bottom:1px solid #c3cfcc;padding:5px 8px 5px 0}
+td{padding:5px 8px 5px 0;border-bottom:1px solid #dde4e2;vertical-align:top}
 tbody tr:nth-child(even) td{background:#fafbfb}
-th:last-child,td:last-child{padding-right:0}
+th:last-child,td:last-child{padding-right:0;text-align:right}
 .num{font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dim{color:#71827e}
-.up{color:#1f6b3e;font-weight:600}
-.grp{border-left:1px solid #dde4e2;padding-left:9px}
-.tag{display:inline-block;font-size:10px;font-weight:700;padding:2px 6px;border:1px solid #c3cfcc;border-radius:2px}
-.tag.evt{color:#9a5b12;border-color:#9a5b12;background:#f8efe2}
-tr.visit td{background:#f3ece0;border-top:2px solid #9a5b12;border-bottom:2px solid #9a5b12;
-  font-weight:700;color:#7a4a0e;font-size:12px;letter-spacing:.02em;padding:9px 10px}
-tr.visit td .vwhen{font-weight:600;color:#8d6a37}
-.sumgrid{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 12px}
-.sumcard{flex:1 1 104px;border:1px solid #d9e1df;border-radius:4px;padding:10px 12px;background:#fafbfb}
-.sumcard b{display:block;font-size:20px;line-height:1.15;color:#12181a}
-.sumcard span{font-size:11px;color:#5a6b68;font-weight:600}
-.sumsay{margin:0 0 12px;font-size:13px;line-height:1.55}
-.quotes li{margin:0 0 7px;font-size:12.5px;line-height:1.5}
-.quotes .qd{font-weight:700;color:#12181a}
-.legend{display:flex;gap:18px;font-size:12px;color:#43524f;margin:0 0 14px;font-weight:600}
-.legend i{display:inline-block;width:20px;border-top:2px solid #2a78d6;vertical-align:middle;margin-right:6px}
-.legend i.dash{border-top:2px dashed #eb6834}
-.chart{border:1px solid #dde4e2;padding:13px 13px 6px;margin-bottom:18px}
-.csub{font-size:12px;color:#71827e;margin-bottom:5px;font-family:ui-monospace,Menlo,monospace}
-.chart svg{display:block;width:100%;height:auto}
-.apxnote{font-size:12.5px;color:#71827e;margin-bottom:11px}
-.grpstart td{border-top:1px solid #c3cfcc}
-footer{margin-top:36px;border-top:1px solid #dde4e2;padding-top:14px;font-size:12px;color:#71827e}
-footer p{margin-bottom:5px}
-footer b{color:#43524f}
-@media print{body{padding:0}section,.chart,tr{break-inside:avoid}}
+.scroller{overflow-x:auto}
+table.matrix{font-size:11.5px;min-width:760px}
+.matrix th.mo,.matrix td.mo{text-align:right;padding:5px 0 5px 9px;
+ font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+.matrix th.st,.matrix td.st{text-align:right;padding:5px 9px 5px 9px;border-right:1px solid #dde4e2;
+ font-family:ui-monospace,Menlo,monospace;color:#71827e;white-space:nowrap}
+.matrix td.ex{white-space:nowrap}
+.matrix td.ex .u{color:#71827e;font-size:10.5px}
+.matrix td.ex .pl{color:#0e5a5f;font-size:10.5px}
+.matrix td.rise{color:#1f6b3e;font-weight:700}
+.matrix td.none{color:#c3cfcc}
+.matrix th.chh,.matrix td.ch{text-align:right;white-space:nowrap;padding-left:12px;min-width:64px}
+.matrix td.ch{font-family:ui-monospace,Menlo,monospace;font-weight:700;color:#1f6b3e}
+.matrix td.ch.flat{color:#71827e;font-weight:400}
+.matrix tr.grp td{background:#eef3f2;font-weight:700;color:#0e5a5f;font-size:10.5px;text-align:left;
+ letter-spacing:.06em;text-transform:uppercase;padding:6px 0 5px 0;border-bottom:1px solid #c3cfcc}
+.matrix tr.grp td .days{font-weight:600;color:#71827e;text-transform:none;letter-spacing:0;margin-left:8px}
+.key{font-size:11px;color:#71827e;margin:9px 0 0;line-height:1.55}
+footer{margin-top:28px;border-top:1px solid #dde4e2;padding-top:12px;font-size:11.5px;color:#71827e}
+@media print{body{padding:0}section,tr{break-inside:avoid}}
 `;
-function niceAxisR(vals,intervals){
-  let mn=Math.min(...vals), mx=Math.max(...vals);
-  if(mn===mx){ const step=Math.max(1,Math.round(Math.abs(mn)*0.08))||1, v=mn;
-    return {lo:v-2*step,hi:v+step,ticks:Array.from({length:intervals+1},(_,i)=>Math.round((v-2*step+i*step)*100)/100)}; }
-  { const sp=mx-mn; mn-=sp*0.2; mx+=sp*0.2; }
-  if(mn<0&&Math.min(...vals)>=0) mn=0;
-  for(const step of [0.25,0.5,1,2,2.5,5,10,20,25,50,100]){
-    const lo=Math.floor(mn/step)*step, hi=lo+step*intervals;
-    if(hi>=mx) return {lo,hi,ticks:Array.from({length:intervals+1},(_,i)=>Math.round((lo+i*step)*100)/100)};
+
+/* the rows of section two, already grouped, for whichever renderer wants them */
+function progGroups(m){
+  const out=[];
+  for(const p of m.programme){
+    const rows=m.prog.filter(r=>r.session===p.key);
+    if(rows.length) out.push({key:p.key, name:p.name, days:p.days, rows});
   }
-  return {lo:mn,hi:mx,ticks:[mn,mx]};
+  return out;
 }
-function svgChart(pts,unit){
-  const W=700,H=200,padL=40,padR=40,padT=12,padB=24,INT=3,n=pts.length;
-  const dual=pts.some(p=>p.reps!=null);
-  const A=niceAxisR(pts.map(p=>p.value),INT);
-  const B=dual?niceAxisR(pts.filter(p=>p.reps!=null).map(p=>p.reps),INT):null;
-  const X=i=> n===1?(padL+(W-padL-padR)/2):padL+(W-padL-padR)*(i/(n-1));
-  const yOf=(v,ax)=>padT+(H-padT-padB)*(1-(v-ax.lo)/(ax.hi-ax.lo));
-  let g='';
-  A.ticks.forEach((tv,i)=>{
-    const y=yOf(tv,A).toFixed(1);
-    g+=`<line x1="${padL}" x2="${W-padR}" y1="${y}" y2="${y}" stroke="#dde4e2" stroke-width="1"/>`;
-    g+=`<text x="${padL-6}" y="${(+y+4).toFixed(1)}" text-anchor="end" font-size="11" fill="#2a78d6" font-family="ui-monospace,Menlo,monospace">${tv}</text>`;
-    if(dual) g+=`<text x="${W-padR+6}" y="${(+y+4).toFixed(1)}" text-anchor="start" font-size="11" fill="#eb6834" font-family="ui-monospace,Menlo,monospace">${B.ticks[i]}</text>`;
-  });
-  g+=`<line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="#c3cfcc" stroke-width="1"/>`;
-  g+=`<text x="${padL}" y="${H-7}" font-size="11" fill="#71827e" font-family="ui-monospace,Menlo,monospace">${esc(fmtDate(pts[0].date))}</text>`;
-  if(n>1) g+=`<text x="${W-padR}" y="${H-7}" text-anchor="end" font-size="11" fill="#71827e" font-family="ui-monospace,Menlo,monospace">${esc(fmtDate(pts[n-1].date))}</text>`;
-  if(dual&&n>1){
-    const rp=pts.map((p,i)=>({i,v:p.reps})).filter(o=>o.v!=null);
-    if(rp.length>1) g+=`<path d="${rp.map((o,k)=>(k?'L':'M')+X(o.i).toFixed(1)+' '+yOf(o.v,B).toFixed(1)).join(' ')}" fill="none" stroke="#eb6834" stroke-width="2" stroke-dasharray="5 4"/>`;
-    rp.forEach(o=>{ g+=`<circle cx="${X(o.i).toFixed(1)}" cy="${yOf(o.v,B).toFixed(1)}" r="3.5" fill="#fff" stroke="#eb6834" stroke-width="1.5"/>`; });
-  }
-  if(n>1) g+=`<path d="${pts.map((p,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+yOf(p.value,A).toFixed(1)).join(' ')}" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round"/>`;
-  pts.forEach((p,i)=>{ g+=`<circle cx="${X(i).toFixed(1)}" cy="${yOf(p.value,A).toFixed(1)}" r="3.5" fill="#2a78d6"/>`; });
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="progress chart" xmlns="http://www.w3.org/2000/svg">${g}</svg>`;
-}
-function reportModel(){
-  const all=[...S.entries].filter(e=>e.type!=='meditation'&&e.type!=='bp')
-    .sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt-b.createdAt);
-  const workouts=all.filter(e=>e.type==='workout');
-  const others=all.filter(e=>e.type!=='workout');
-  const from=all.length?all[0].date:todayStr(), to=all.length?all[all.length-1].date:todayStr();
-  const days=Math.max(1,Math.round((new Date(to)-new Date(from))/86400000)+1);
-  const perWeek=(workouts.length/(days/7));
-  const prog=new Map(); const rows=[];
-  for(const e of workouts){
-    const sl=(e.sessions&&e.sessions.length?e.sessions:[e.session]).join('+');
-    for(const x of e.exercises){
-      if(x.skipped) continue;
-      /* Each place progresses on its own — a machine weight next to a dumbbell
-         would read as a huge jump — but the exercise is still one exercise, so
-         the places are tracked apart inside a single row. */
-      const snap={date:e.date, load:fmtLoad(x.load,x.level), num:loadNum(x.load), vol:fmtVol(x)};
-      let rec=prog.get(x.name);
-      if(!rec){ rec={name:x.name, count:0, byPlace:new Map()}; prog.set(x.name,rec); }
-      rec.count++;
-      const pk=x.place?x.place.name:'';
-      let pr=rec.byPlace.get(pk);
-      if(!pr){ pr={place:x.place?x.place.name:null, first:snap, latest:snap}; rec.byPlace.set(pk,pr); }
-      pr.latest=snap;
-      rows.push([e.date, sl, x.name,
-        fmtLoad(x.load,x.level||x.place), x.sets, x.reps+(x.mode==='secs'?' s':'')]);
-    }
-  }
-  /* flatten each exercise's places into the one row the report prints */
-  for(const rec of prog.values()){
-    const ps=[...rec.byPlace.values()];
-    rec.first={load:placeList(ps,p=>p.first.load), vol:placeList(ps,p=>p.first.vol)};
-    rec.latest={load:placeList(ps,p=>p.latest.load), vol:placeList(ps,p=>p.latest.vol)};
-    rec.up=ps.some(p=>p.first.num!=null&&p.latest.num!=null&&p.latest.num>p.first.num);
-    rec.down=ps.some(p=>p.first.num!=null&&p.latest.num!=null&&p.latest.num<p.first.num);
-    delete rec.byPlace;
-  }
-  const raised=[...prog.values()].filter(r=>r.up).length;
-  const painDays=others.filter(e=>e.type==='injury').length;
-  return {all,workouts,others,from,to,perWeek,prog:[...prog.values()],rows,raised,painDays,
-    series:progressSeries()};
-}
-const entryLabel=e=>{
-  if(e.type==='workout') return (e.sessions&&e.sessions.length?e.sessions:[e.session]).join('+');
-  if(e.type==='physio') return 'Physio';
-  if(e.type==='injury') return 'Pain';
-  if(e.type==='swim') return 'Swim';
-  if(e.type==='bike') return 'Bike';
-  if(e.type==='run') return 'Run';
-  return e.type;
-};
-const entryContent=e=>{
-  if(e.type==='workout'){ const n=e.exercises.filter(x=>!x.skipped).length;
-    return n+' exercise'+(n===1?'':'s'); }
-  if(e.type==='swim') return e.laps+' laps · '+(e.style||'');
-  if(e.type==='bike') return e.km+' km';
-  if(e.type==='run') return 'Run';
-  return e.type==='physio'?'Appointment':'No training';
-};
-/* What has happened since the last physio appointment. Worked out from the
-   data rather than written by a model: this goes to a clinician, so the notes
-   are quoted as he wrote them and every figure is one he entered. */
-function sinceLastPhysio(m){
-  const visits=m.all.filter(e=>e.type==='physio');
-  const last=visits.length?visits[visits.length-1]:null;
-  const from=last?last.date:null;
-  const after=e=>!from||e.date>from;
-  const win=m.all.filter(after);
-  const workouts=win.filter(e=>e.type==='workout');
-
-  const bySession=new Map();
-  for(const e of workouts)
-    for(const k of (e.sessions&&e.sessions.length?e.sessions:[e.session]).filter(Boolean))
-      bySession.set(k,(bySession.get(k)||0)+1);
-
-  const other=new Map();
-  for(const e of win){
-    if(e.type==='swim') other.set('swims',(other.get('swims')||0)+1);
-    else if(e.type==='run') other.set('runs',(other.get('runs')||0)+1);
-    else if(e.type==='bike') other.set('rides',(other.get('rides')||0)+1);
-  }
-  const painDays=win.filter(e=>e.type==='injury').length;
-
-  /* what a load looked like at the visit, and what it looks like now */
-  /* kept per place so a machine weight is never compared with a dumbbell, but
-     reported as one line per exercise */
-  const base=new Map(), now=new Map();
-  const put=(map,name,place,snap)=>{
-    let m2=map.get(name); if(!m2){ m2=new Map(); map.set(name,m2); }
-    m2.set(place||'',{place:place||null, ...snap});
-  };
-  for(const e of m.workouts){
-    for(const x of e.exercises){
-      if(x.skipped) continue;
-      const snap={load:fmtLoad(x.load,x.level), vol:fmtVol(x)};
-      put(after(e)?now:base, x.name, x.place?x.place.name:null, snap);
-    }
-  }
-  const flat=m2=>{ const ps=[...m2.values()];
-    return {load:placeList(ps,p=>p.load), vol:placeList(ps,p=>p.vol)}; };
-  const changes=[], steady=[];
-  for(const [name,toMap] of now){
-    const to=flat(toMap), wasMap=base.get(name);
-    if(!wasMap){ changes.push({name, from:'—', to:to.load+' · '+to.vol, note:'new since the visit'}); continue; }
-    const was=flat(wasMap);
-    if(was.load!==to.load||was.vol!==to.vol)
-      changes.push({name, from:was.load+' · '+was.vol, to:to.load+' · '+to.vol, note:''});
-    else steady.push(name);
-  }
-
-  const notes=[];
-  for(const e of win){
-    const txt=(e.note||e.comments||'').trim();
-    if(txt) notes.push({date:e.date, label:entryLabel(e), text:txt.replace(/\n/g,' · ')});
-  }
-  notes.reverse();                                   /* newest first, as the log now reads */
-
-  const bps=S.entries.filter(e=>e.type==='bp'&&after(e));
-  const bp=bps.length?{
-    n:bps.length,
-    sys:[Math.min(...bps.map(e=>e.sys)),Math.max(...bps.map(e=>e.sys))],
-    dia:[Math.min(...bps.map(e=>e.dia)),Math.max(...bps.map(e=>e.dia))]
-  }:null;
-
-  const days=from?Math.max(1,Math.round((new Date(m.to)-new Date(from))/86400000)):null;
-  return {from,last,days,workouts,bySession:[...bySession.entries()].sort(),
-    other:[...other.entries()],painDays,changes,steady,notes,bp};
-}
-/* the same sentences whichever way the report is rendered */
-function sinceLines(z,m){
-  const L=[];
-  const span=z.from
-    ? 'Since the appointment on '+fmtFull(z.from)+' — '+z.days+' day'+(z.days===1?'':'s')+'.'
-    : 'No physio appointment has been recorded yet, so this covers everything logged.';
-  L.push(span);
-  const sess=z.bySession.length
-    ? z.workouts.length+' session'+(z.workouts.length===1?'':'s')+': '+
-      z.bySession.map(([k,n])=>'Session '+k+' ×'+n).join(', ')
-    : 'No sessions logged in that time.';
-  L.push(sess);
-  if(z.other.length) L.push('Also '+z.other.map(([k,n])=>n+' '+k).join(', ')+'.');
-  if(z.painDays) L.push(z.painDays+' day'+(z.painDays===1?'':'s')+' taken off with pain.');
-  /* one reading is a number, not a range */
-  const rng=r=>r[0]===r[1]?String(r[0]):r[0]+'–'+r[1];
-  if(z.bp) L.push('Blood pressure taken '+z.bp.n+' time'+(z.bp.n===1?'':'s')+': systolic '+
-    rng(z.bp.sys)+', diastolic '+rng(z.bp.dia)+'.');
-  if(!z.changes.length&&z.steady.length) L.push('No loads or repetitions changed in that time.');
-  return L;
-}
+const progName=r=>r.name+(r.place?' · '+r.place.toLowerCase():'');
+const reportTitle=m=>(m.who?m.who+' — ':'')+'training report';
 
 function reportHTML(m){
   const P=[];
   P.push(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">`);
   P.push(`<meta name="viewport" content="width=device-width,initial-scale=1">`);
-  P.push(`<title>Shoulder Rehab Progress Report</title><style>${RCSS}</style></head><body><div class="sheet">`);
-  P.push(`<header class="masthead"><p class="eyebrow">Shoulder Trainer · Patient-recorded data</p>
-    <h1>Shoulder Rehabilitation Progress Report</h1>
-    <p class="sub">Home exercise programme, session adherence and load progression, recorded at the time of training.</p>
+  P.push(`<title>${esc(reportTitle(m))}</title><style>${RCSS}</style></head><body><div class="sheet">`);
+  P.push(`<header class="masthead"><p class="eyebrow">Shoulder Trainer · recorded at the time of training</p>
+    <h1>${esc(reportTitle(m))}</h1>
+    <p class="sub">The current programme, and how the load has moved on each exercise in it.</p>
     <dl class="meta">
-      <div><dt>Reporting period</dt><dd>${esc(fmtFull(m.from))} – ${esc(fmtFull(m.to))}</dd></div>
+      <div><dt>Period</dt><dd>${esc(fmtFull(m.from))} – ${esc(fmtFull(m.to))}</dd></div>
+      <div><dt>Sessions</dt><dd>${m.workouts.length} · ${m.perWeek.toFixed(1)} per week</dd></div>
       <div><dt>Generated</dt><dd>${esc(fmtFull(todayStr()))}</dd></div>
     </dl></header>`);
-  P.push(`<div class="stats">
-    <div class="stat"><div class="n">${m.workouts.length}</div><div class="l">Sessions</div></div>
-    <div class="stat"><div class="n">${m.perWeek.toFixed(1)}</div><div class="l">Per week</div></div>
-    <div class="stat"><div class="n">${m.raised}</div><div class="l">Loads increased</div></div>
-    <div class="stat flag"><div class="n">${m.painDays}</div><div class="l">Days off (pain)</div></div></div>`);
-  /* numbered as they are written, so a section can be added without
-     renumbering the ones below it by hand */
-  let secN=0; const sn=()=>'<span class="snum">'+String(++secN).padStart(2,'0')+'</span>';
-  const z=sinceLastPhysio(m);
-  P.push(`<section><div class="shead">${sn()}<h2>Summary since last physio visit</h2>
-    <span class="hint">${z.from?fmtFull(z.from):'whole period'}</span></div>`);
-  P.push('<div class="sumgrid">'+
-    `<div class="sumcard"><b>${z.workouts.length}</b><span>SESSIONS</span></div>`+
-    `<div class="sumcard"><b>${z.days==null?'—':z.days}</b><span>DAYS SINCE VISIT</span></div>`+
-    `<div class="sumcard"><b>${z.changes.length}</b><span>LOADS CHANGED</span></div>`+
-    `<div class="sumcard"><b>${z.painDays}</b><span>DAYS OFF WITH PAIN</span></div>`+
-    '</div>');
-  P.push('<p class="sumsay">'+sinceLines(z,m).map(esc).join('<br>')+'</p>');
-  if(z.changes.length){
-    P.push(`<table><thead><tr><th style="width:38%">What changed</th>
-      <th style="width:31%">At the visit</th><th>Now</th></tr></thead><tbody>`);
-    for(const c of z.changes) P.push(`<tr><td>${esc(c.name)}</td>
-      <td class="dim">${esc(c.from)}</td><td><b>${esc(c.to)}</b>${
-        c.note?' <span class="dim">('+esc(c.note)+')</span>':''}</td></tr>`);
+
+  P.push(`<section><div class="shead"><span class="snum">01</span><h2>Current programme</h2>
+    <span class="hint">as of ${esc(fmtFull(todayStr()))}</span></div>`);
+  for(const p of m.programme){
+    P.push(`<table><caption><span class="code">${esc(p.key)}</span>${esc(p.name)}${
+      p.days.length?'<span class="days">'+esc(p.days.join(', '))+'</span>':''}</caption>
+      <thead><tr><th style="width:44%">Exercise</th><th style="width:28%">Load</th>
+      <th>Sets × reps</th></tr></thead><tbody>`);
+    for(const r of p.rows) P.push(`<tr><td>${esc(r.name)}</td>
+      <td class="num">${esc(r.load)}</td><td class="num">${esc(r.vol)}</td></tr>`);
     P.push('</tbody></table>');
-  }
-  if(z.notes.length){
-    P.push('<p class="hint" style="margin:14px 0 6px">WHAT HE WROTE AT THE TIME</p><ul class="quotes">');
-    for(const nt of z.notes) P.push(`<li><span class="qd">${esc(fmtFull(nt.date))} · ${
-      esc(nt.label)}</span> — ${esc(nt.text)}</li>`);
-    P.push('</ul>');
   }
   P.push('</section>');
 
-  P.push(`<section><div class="shead">${sn()}<h2>Current programme</h2>
-    <span class="hint">as of ${esc(fmtFull(todayStr()))}</span></div>`);
-  for(const k of sessionKeys()){
-    const t=S.templates[k]; if(!t) continue;
-    P.push(`<table><caption><span class="code">${k}</span>${esc(sessHeading(k))} · ${
-      t.exercises.length} exercises</caption>
-      <thead><tr><th style="width:36%">Exercise</th><th style="width:20%">Load</th>
-      <th style="width:16%">Sets × reps</th><th>Cue</th></tr></thead><tbody>`);
-    for(const x of t.exercises) for(const r of tmplRows(x))
-      P.push(`<tr><td>${esc(r.name)}</td><td class="num">${esc(r.load)}</td>
-      <td class="num">${esc(r.vol)}</td><td class="dim">${esc(r.cue)}</td></tr>`);
-    P.push(`</tbody></table>`);
-  }
-  P.push(`</section>`);
-  // 02 session log
-  if(weekPlanned()){
-    P.push(`<section><div class="shead">${sn()}<h2>Weekly schedule</h2>
-      <span class="hint">what falls on each day</span></div>
-      <table><thead><tr><th style="width:11%">Day</th><th style="width:26%">Session</th>
-      <th>Exercises</th></tr></thead><tbody>`);
-    for(const r of weekRows()) P.push(`<tr${r.ex?'':' class="rest"'}><td>${esc(r.day)}</td>
-      <td>${esc(r.session)}</td><td class="dim">${esc(r.ex)}</td></tr>`);
-    P.push(`</tbody></table></section>`);
-  }
-  P.push(`<section><div class="shead">${sn()}<h2>Session log</h2>
-    <span class="hint">most recent first · ${m.workouts.length} sessions · ${m.painDays} day${m.painDays===1?'':'s'} off</span></div>
-    <table><thead><tr><th style="width:20%">Date</th><th style="width:12%">Type</th>
-    <th style="width:24%">Content</th><th>Notes</th></tr></thead><tbody>`);
-  for(const e of [...m.all].reverse()){
-    if(e.type==='physio'){
-      /* an appointment is where one stretch of work ends and the next begins,
-         so it rules off the log rather than taking a row in it */
-      P.push(`<tr class="visit"><td colspan="4">PHYSIO APPOINTMENT · ${esc(fmtFull(e.date))}${
-        e.comments?' <span class="vwhen">— '+esc(e.comments.replace(/\n/g,' · '))+'</span>':''}</td></tr>`);
-      continue;
+  P.push(`<section><div class="shead"><span class="snum">02</span><h2>Progression</h2>
+    <span class="hint">week by week · last ${m.weeks.length} weeks</span></div>`);
+  const groups=progGroups(m);
+  if(!groups.length){
+    P.push('<p class="dim">Nothing logged yet for the exercises in the programme.</p>');
+  } else {
+    P.push('<div class="scroller"><table class="matrix"><thead><tr><th style="width:22%">Exercise</th>'+
+      '<th class="st">Start</th>'+m.weeks.map(w=>'<th class="mo">'+esc(weekLabel(w))+'</th>').join('')+
+      '<th class="chh">Change</th></tr></thead><tbody>');
+    for(const g of groups){
+      P.push(`<tr class="grp"><td colspan="${m.weeks.length+3}">${esc(g.key)} · ${esc(g.name)}${
+        g.days.length?'<span class="days">'+esc(g.days.join(', '))+'</span>':''}</td></tr>`);
+      for(const r of g.rows){
+        let prev=null;
+        const cells=r.cells.map(v=>{
+          if(v==null) return '<td class="mo none">·</td>';
+          const up=prev!=null&&v>prev; prev=v;
+          return '<td class="mo'+(up?' rise':'')+'">'+esc(String(v))+'</td>';
+        }).join('');
+        const ch=progChange(r);
+        P.push(`<tr><td class="ex">${esc(r.name)}${
+          r.place?' <span class="pl">'+esc(r.place.toLowerCase())+'</span>':''
+        } <span class="u">${esc(r.unit)}</span></td><td class="st">${esc(String(r.start))}</td>${cells}<td class="ch${
+          ch==='no change'||ch==='—'?' flat':''}">${esc(ch)}</td></tr>`);
+      }
     }
-    const evt=e.type==='injury'?' evt':'';
-    P.push(`<tr><td class="num">${esc(fmtFull(e.date))}</td>
-      <td><span class="tag${evt}">${esc(entryLabel(e))}</span></td>
-      <td>${esc(entryContent(e))}</td>
-      <td class="dim">${esc((e.note||e.comments||'').replace(/\n/g,' · '))}</td></tr>`);
+    P.push('</tbody></table></div>');
+    P.push(`<p class="key"><b>Start</b> is the first load ever logged for that exercise, so the whole
+      journey reads even though the columns cover ${m.weeks.length} weeks. Each week's cell is the load
+      reached that week, in bold green where it went up on the week before. Where the load cannot move —
+      a coloured band, bodyweight — the cell holds reps or seconds instead, as marked beside the name.
+      A middot means the exercise was not done that week. An exercise done at more than one place keeps
+      a line per place.</p>`);
   }
-  P.push(`</tbody></table></section>`);
-  // 03 progression
-  P.push(`<section><div class="shead">${sn()}<h2>Load progression by exercise</h2>
-    <span class="hint">first → latest</span></div>
-    <table><thead><tr><th></th><th colspan="2">First in period</th><th colspan="2" class="grp">Latest</th><th></th></tr>
-    <tr><th style="width:28%">Exercise</th><th class="num">Load</th><th class="num">Sets × reps</th>
-    <th class="num grp">Load</th><th class="num">Sets × reps</th><th class="num">Sessions</th></tr></thead><tbody>`);
-  for(const r of m.prog){
-    const up=r.up?' up':'';
-    P.push(`<tr><td>${esc(r.name)}</td>
-      <td class="num">${esc(r.first.load)}</td><td class="num">${esc(r.first.vol)}</td>
-      <td class="num grp${up}">${esc(r.latest.load)}</td><td class="num">${esc(r.latest.vol)}</td>
-      <td class="num">${r.count}</td></tr>`);
-  }
-  P.push(`</tbody></table></section>`);
-  // 04 charts
-  /* meditation is his own business, not the physio's — it has been kept out of
-     the log and the tables all along, and must stay out of the charts too */
-  const chartable=[...m.series.entries()]
-    .filter(([n,pts])=>pts.length>1&&pts.unit!=='points'&&!pts.personal);
-  if(chartable.length){
-    P.push(`<section><div class="shead">${sn()}<h2>Progress charts</h2>
-      <span class="hint">${chartable.length} exercises</span></div>
-      <div class="legend"><span><i></i>Weight · left axis</span><span><i class="dash"></i>Reps · right axis</span></div>`);
-    for(const [name,pts] of chartable){
-      const unit=pts.unit||(pts[0].kind==='bandKg'?'kg band':(pts[0].kind==='machine'?'level':'kg'));
-      const f=pts[0].value, l=pts[pts.length-1].value, d=Math.round((l-f)*100)/100;
-      P.push(`<div class="chart"><h3>${esc(name)}</h3>
-        <p class="csub">${f} → ${l} ${esc(unit)} (${d>0?'+':''}${d}) · ${pts.length} sessions</p>
-        ${svgChart(pts,unit)}</div>`);
-    }
-    P.push(`</section>`);
-  }
-  // 05 full data
-  P.push(`<section><div class="shead">${sn()}<h2>Full data</h2>
-    <span class="hint">${m.rows.length} rows</span></div>
-    <p class="apxnote">Every recorded exercise, one row per exercise per session.</p>
-    <table><thead><tr><th>Date</th><th>Session</th><th>Exercise</th>
-    <th class="num">Load</th><th class="num">Sets</th><th class="num">Reps</th></tr></thead><tbody>`);
-  let prev=null;
-  for(const r of m.rows){
-    const cls=(prev&&prev!==r[0])?' class="grpstart"':''; prev=r[0];
-    P.push(`<tr${cls}><td class="num">${esc(r[0])}</td><td class="num">${esc(r[1])}</td><td>${esc(r[2])}</td>
-      <td class="num">${esc(r[3])}</td><td class="num">${r[4]}</td><td class="num">${esc(String(r[5]))}</td></tr>`);
-  }
-  P.push(`</tbody></table>`);
-  if(m.others.length){
-    P.push(`<h3 style="margin:24px 0 9px">Appointments, symptoms and other activity</h3>
-      <table><thead><tr><th style="width:20%">Date</th><th style="width:16%">Type</th><th>Detail</th></tr></thead><tbody>`);
-    for(const e of m.others) P.push(`<tr><td class="num">${esc(e.date)}</td><td>${esc(entryLabel(e))}</td>
-      <td>${esc(entryContent(e)+(e.comments?' · '+e.comments.replace(/\n/g,' · '):''))}</td></tr>`);
-    P.push(`</tbody></table>`);
-  }
-  P.push(`</section>`);
-  P.push(`<footer>
-    <p><b>How this was recorded.</b> Every figure is the load and repetition count entered in the Shoulder Trainer app at the time of the session — not recalled afterwards.</p>
-    <p><b>Reading the charts.</b> Weight and reps use separate scales, so the two lines crossing carries no meaning; read each line's own trend.</p>
-    </footer></div></body></html>`);
-  return P.join('');
+  P.push('</section>');
+
+  P.push(`<footer><p>Every figure is the load and repetition count entered in the Shoulder Trainer app
+    at the time of the session, not recalled afterwards.${m.dropped?' '+m.dropped+' exercise'+
+    (m.dropped===1?'':'s')+' logged earlier '+(m.dropped===1?'is':'are')+
+    ' no longer in the programme and '+(m.dropped===1?'is':'are')+' not shown.':''}</p></footer>`);
+  P.push('</div></body></html>');
+  return P.join('\n');
 }
+
 function reportText(m){
   const L=[], tab=a=>a.join('\t');
-  L.push('SHOULDER REHABILITATION PROGRESS REPORT');
+  L.push(reportTitle(m).toUpperCase());
   L.push('Period: '+fmtFull(m.from)+' - '+fmtFull(m.to)+'   Generated: '+fmtFull(todayStr()));
-  L.push(m.workouts.length+' sessions ('+m.perWeek.toFixed(1)+'/week) · '+m.raised+' loads increased · '+m.painDays+' day(s) off with pain');
-  const z=sinceLastPhysio(m);
+  L.push(m.workouts.length+' sessions ('+m.perWeek.toFixed(1)+'/week)');
   L.push('');
-  let tN=0; const tn=()=>(++tN)+'. ';
-  L.push(tn()+'SUMMARY SINCE LAST PHYSIO VISIT');
-  for(const ln of sinceLines(z,m)) L.push(ln);
-  if(z.changes.length){
+  L.push('1. CURRENT PROGRAMME');
+  for(const p of m.programme){
     L.push('');
-    L.push(tab(['What changed','At the visit','Now']));
-    for(const c of z.changes) L.push(tab([c.name,c.from,c.to+(c.note?' ('+c.note+')':'')]));
-  }
-  if(z.notes.length){
-    L.push('');L.push('What he wrote at the time');
-    for(const nt of z.notes) L.push(tab([nt.date,nt.label,nt.text]));
+    L.push(p.key+' · '+p.name+(p.days.length?'  ('+p.days.join(', ')+')':''));
+    L.push(tab(['Exercise','Load','Sets × reps']));
+    for(const r of p.rows) L.push(tab([r.name,r.load,r.vol]));
   }
   L.push('');
-  L.push(tn()+'CURRENT PROGRAMME');
-  for(const k of sessionKeys()){
-    const t=S.templates[k]; if(!t) continue;
-    L.push('');L.push(sessHeading(k));
-    L.push(tab(['Exercise','Load','Sets','Reps']));
-    for(const x of t.exercises) for(const r of tmplRows(x)) L.push(tab([r.name,r.load,r.sets,r.reps]));
+  L.push('2. PROGRESSION — WEEK BY WEEK, LAST '+m.weeks.length+' WEEKS');
+  const groups=progGroups(m);
+  if(!groups.length) L.push('Nothing logged yet for the exercises in the programme.');
+  for(const g of groups){
+    L.push('');
+    L.push(g.key+' · '+g.name);
+    L.push(tab(['Exercise','Unit','Start'].concat(m.weeks.map(weekLabel),['Change'])));
+    for(const r of g.rows)
+      L.push(tab([progName(r),r.unit,r.start]
+        .concat(r.cells.map(v=>v==null?'-':v),[progChange(r)])));
   }
-  if(weekPlanned()){
-    L.push('');L.push(tn()+'WEEKLY SCHEDULE');
-    L.push(tab(['Day','Session','Exercises']));
-    for(const r of weekRows()) L.push(tab([r.day,r.session,r.ex]));
-  }
-  L.push('');L.push(tn()+'SESSION LOG (most recent first)');
-  L.push(tab(['Date','Type','Content','Notes']));
-  for(const e of [...m.all].reverse()){
-    if(e.type==='physio'){
-      L.push('--- PHYSIO APPOINTMENT · '+fmtFull(e.date)+
-        (e.comments?' — '+e.comments.replace(/\n/g,' · '):'')+' ---');
-      continue;
-    }
-    L.push(tab([e.date,entryLabel(e),entryContent(e),(e.note||e.comments||'').replace(/\n/g,' · ')]));
-  }
-  L.push('');L.push(tn()+'LOAD PROGRESSION');
-  L.push(tab(['Exercise','First load','First sets x reps','Latest load','Latest sets x reps','Sessions']));
-  for(const r of m.prog) L.push(tab([r.name,r.first.load,r.first.vol,r.latest.load,r.latest.vol,r.count]));
-  const bps=[...S.entries].filter(e=>e.type==='bp')
-    .sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'').localeCompare(b.time||''));
-  if(bps.length){
-    L.push('');L.push(tn()+'BLOOD PRESSURE');
-    L.push(tab(['Date','Time','Systolic','Diastolic','Pulse','When','Note']));
-    for(const e of bps) L.push(tab([e.date,e.time||'',e.sys,e.dia,e.pulse==null?'':e.pulse,
-      bpTagName(e.tag),(e.comments||'').replace(/\n/g,' · ')]));
-  }
-  L.push('');L.push((bps.length?'6':'5')+'. FULL DATA');
-  L.push(tab(['Date','Session','Exercise','Load','Sets','Reps']));
-  for(const r of m.rows) L.push(tab(r));
   L.push('');
-  L.push('Charts and the formatted layout are in the PDF version, sent separately from the app.');
+  L.push('Start is the first load ever logged. Where the load cannot move — a coloured band,');
+  L.push('bodyweight — the figure is reps or seconds, as the unit column says. A dash means the');
+  L.push('exercise was not done that week.');
+  L.push('');
+  L.push('Every figure is the load and repetition count entered in the app at the time of the'+
+    ' session, not recalled afterwards.'+(m.dropped?' '+m.dropped+' exercise(s) logged earlier are'+
+    ' no longer in the programme and are not shown.':''));
   return L.join('\n');
 }
-const fmtFull=iso=>{ const [y,mo,d]=iso.split('-').map(Number);
-  return new Date(y,mo-1,d).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}); };
 
-/* Mail clients drop <style> blocks, so the pasteable version inlines every rule */
 function reportEmailHTML(m){
   const F='font-family:-apple-system,Helvetica,Arial,sans-serif';
   const H2=`${F};font-size:16px;font-weight:700;margin:22px 0 8px;color:#12181a`;
-  const TB=`border-collapse:collapse;width:100%;${F};font-size:13px;margin-bottom:6px`;
-  const TH='text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#71827e;'+
-    'border-bottom:1px solid #c3cfcc;padding:5px 10px 5px 0';
-  const TD='padding:5px 10px 5px 0;border-bottom:1px solid #e4e9e8;vertical-align:top';
-  const NUM=TD+';white-space:nowrap;font-variant-numeric:tabular-nums';
+  const TB=`border-collapse:collapse;width:100%;${F};font-size:12.5px;margin-bottom:6px`;
+  const TH='text-align:left;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#71827e;'+
+    'border-bottom:1px solid #c3cfcc;padding:5px 9px 5px 0';
+  const TD='padding:5px 9px 5px 0;border-bottom:1px solid #e4e9e8;vertical-align:top';
+  const NUM=TD+';white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right';
+  const GRP='padding:6px 0 5px 0;background:#eef3f2;font-weight:700;color:#0e5a5f;font-size:11px;'+
+    'letter-spacing:.06em;text-transform:uppercase;border-bottom:1px solid #c3cfcc';
   const P=[];
-  const table=(heads,rows,numFrom)=>{
-    P.push(`<table style="${TB}"><thead><tr>`);
-    heads.forEach(h=>P.push(`<th style="${TH}">${esc(h)}</th>`));
-    P.push('</tr></thead><tbody>');
-    rows.forEach(r=>{
-      P.push('<tr>');
-      r.forEach((c,i)=>P.push(`<td style="${i>=numFrom?NUM:TD}">${esc(String(c==null?'':c))}</td>`));
-      P.push('</tr>');
-    });
-    P.push('</tbody></table>');
-  };
   P.push(`<div style="${F};font-size:14px;color:#12181a;line-height:1.5">`);
-  P.push(`<div style="${F};font-size:19px;font-weight:700">Shoulder rehabilitation — progress report</div>`);
-  P.push(`<div style="color:#43524f;font-size:13px;margin-top:4px">${esc(fmtFull(m.from))} – ${esc(fmtFull(m.to))}
-    · ${m.workouts.length} sessions (${m.perWeek.toFixed(1)}/week) · ${m.raised} loads increased
-    · ${m.painDays} day${m.painDays===1?'':'s'} off with pain</div>`);
+  P.push(`<div style="${F};font-size:19px;font-weight:700">${esc(reportTitle(m))}</div>`);
+  P.push(`<div style="color:#43524f;font-size:13px;margin-top:4px">${esc(fmtFull(m.from))} – ${
+    esc(fmtFull(m.to))} · ${m.workouts.length} sessions (${m.perWeek.toFixed(1)}/week)</div>`);
 
-  const z=sinceLastPhysio(m);
-  let eN=0; const en=()=>(++eN)+' · ';
-  P.push(`<div style="${H2}">${en()}Summary since last physio visit</div>`);
-  P.push(`<div style="${F};font-size:13px;line-height:1.6;margin:0 0 10px">`+
-    sinceLines(z,m).map(esc).join('<br>')+`</div>`);
-  if(z.changes.length) table(['What changed','At the visit','Now'],
-    z.changes.map(c=>[c.name,c.from,c.to+(c.note?' ('+c.note+')':'')]),1);
-  if(z.notes.length){
-    P.push(`<div style="${F};font-size:12px;font-weight:700;margin:12px 0 4px">What he wrote at the time</div>`);
-    table(['Date','Type','Note'],z.notes.map(nt=>[fmtFull(nt.date),nt.label,nt.text]),0);
+  P.push(`<div style="${H2}">1 · Current programme</div>`);
+  for(const p of m.programme){
+    P.push(`<div style="${F};font-size:13px;font-weight:700;margin:12px 0 4px">${esc(p.key)} · ${
+      esc(p.name)}${p.days.length?' <span style="font-weight:600;color:#71827e">'+
+      esc(p.days.join(', '))+'</span>':''}</div>`);
+    P.push(`<table style="${TB}"><thead><tr><th style="${TH}">Exercise</th><th style="${TH}">Load</th>`+
+      `<th style="${TH}">Sets × reps</th></tr></thead><tbody>`);
+    for(const r of p.rows) P.push(`<tr><td style="${TD}">${esc(r.name)}</td>`+
+      `<td style="${NUM}">${esc(r.load)}</td><td style="${NUM}">${esc(r.vol)}</td></tr>`);
+    P.push('</tbody></table>');
   }
-  P.push(`<div style="${H2}">${en()}Current programme</div>`);
-  for(const k of sessionKeys()){
-    const t=S.templates[k]; if(!t) continue;
-    P.push(`<div style="${F};font-size:13px;font-weight:700;margin:12px 0 4px">${esc(sessHeading(k))}</div>`);
-    table(['Exercise','Load','Sets × reps','Cue'],
-      t.exercises.flatMap(x=>tmplRows(x).map(r=>[r.name,r.load,r.vol,r.cue])),1);
+
+  P.push(`<div style="${H2}">2 · Progression · week by week</div>`);
+  const groups=progGroups(m);
+  if(!groups.length) P.push(`<div style="${F};font-size:13px;color:#71827e">Nothing logged yet.</div>`);
+  else{
+    P.push(`<table style="${TB}"><thead><tr><th style="${TH}">Exercise</th><th style="${NUM};${TH}">Start</th>`+
+      m.weeks.map(w=>`<th style="${TH};text-align:right">${esc(weekLabel(w))}</th>`).join('')+
+      `<th style="${TH};text-align:right">Change</th></tr></thead><tbody>`);
+    for(const g of groups){
+      P.push(`<tr><td style="${GRP}" colspan="${m.weeks.length+3}">${esc(g.key)} · ${esc(g.name)}</td></tr>`);
+      for(const r of g.rows){
+        let prev=null;
+        const cells=r.cells.map(v=>{
+          if(v==null) return `<td style="${NUM};color:#c3cfcc">·</td>`;
+          const up=prev!=null&&v>prev; prev=v;
+          return `<td style="${NUM}${up?';color:#1f6b3e;font-weight:700':''}">${esc(String(v))}</td>`;
+        }).join('');
+        P.push(`<tr><td style="${TD}">${esc(progName(r))} <span style="color:#71827e;font-size:11px">${
+          esc(r.unit)}</span></td><td style="${NUM};color:#71827e">${esc(String(r.start))}</td>${cells}`+
+          `<td style="${NUM};font-weight:700">${esc(progChange(r))}</td></tr>`);
+      }
+    }
+    P.push('</tbody></table>');
   }
-  if(weekPlanned()){
-    P.push(`<div style="${H2}">${en()}Weekly schedule</div>`);
-    table(['Day','Session','Exercises'],weekRows().map(r=>[r.day,r.session,r.ex]),1);
-  }
-  P.push(`<div style="${H2}">${en()}Session log · most recent first</div>`);
-  table(['Date','Type','Content','Notes'],
-    [...m.all].reverse().map(e=>e.type==='physio'
-      ? ['— PHYSIO APPOINTMENT —',fmtFull(e.date),(e.comments||'').replace(/\n/g,' · '),'']
-      : [e.date,entryLabel(e),entryContent(e),(e.note||e.comments||'').replace(/\n/g,' · ')]),0);
-
-  P.push(`<div style="${H2}">${en()}Load progression</div>`);
-  table(['Exercise','First load','First sets × reps','Latest load','Latest sets × reps','Sessions'],
-    m.prog.map(r=>[r.name,r.first.load,r.first.vol,r.latest.load,r.latest.vol,r.count]),1);
-
-  P.push(`<div style="${H2}">${en()}Full data · ${m.rows.length} rows</div>`);
-  table(['Date','Session','Exercise','Load','Sets','Reps'],m.rows,3);
-
-  P.push(`<div style="color:#71827e;font-size:12px;margin-top:18px">Every figure was entered in the
-    Shoulder Trainer app at the time of the session. Progress charts are in the PDF version.</div>`);
+  P.push(`<div style="${F};font-size:11.5px;color:#71827e;margin-top:14px;line-height:1.5">
+    Start is the first load ever logged. Where the load cannot move — a coloured band, bodyweight —
+    the figure is reps or seconds, as marked. A middot means the exercise was not done that week.
+    Every figure was entered in the Shoulder Trainer app at the time of the session.${
+    m.dropped?' '+m.dropped+' exercise'+(m.dropped===1?'':'s')+' logged earlier '+
+    (m.dropped===1?'is':'are')+' no longer in the programme and '+(m.dropped===1?'is':'are')+
+    ' not shown.':''}</div>`);
   P.push('</div>');
-  return P.join('');
+  return P.join('\n');
 }
+
+const fmtFull=iso=>{ const [y,mo,d]=iso.split('-').map(Number);
+  return new Date(y,mo-1,d).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}); };
+
 /* copy formatted + plain versions together so Mail pastes tables and Excel pastes columns */
 function copyRich(html,text){
   try{
@@ -4706,16 +4522,16 @@ function copySync(text){
 const MAILTO_SAFE=1400;   /* iOS truncates long mailto bodies */
 function openMail(url){ location.href=url; }
 function viewReport(M){
-  setTab('settings'); setBar('Report for physio','settings');
+  setTab('progress'); setBar('Progress Report','progress');
   const m=reportModel();
-  if(!m.all.length){ M.innerHTML='<p class="empty">Nothing logged yet — the report needs at least one session.</p>'; return; }
+  if(!m.workouts.length){ M.innerHTML='<p class="empty">Nothing logged yet — the report needs at least one session.</p>'; return; }
   const html=reportHTML(m);
   let addr=null;                     /* cached so sending stays inside the tap */
   kvGet('physioEmail').then(v=>{ addr=v||null; const el=$('#addrLine'); if(el&&addr) el.textContent='Sends to '+addr; });
   M.innerHTML=`
     <div class="card"><div class="cardsub" style="color:var(--ink)">
       <b>${m.workouts.length} sessions</b> · ${esc(fmtFull(m.from))} – ${esc(fmtFull(m.to))}<br>
-      Programme, session log, load progression, charts and ${m.rows.length} rows of full data.</div></div>
+      Your current programme, and week-by-week progression on each exercise in it.</div></div>
     <iframe id="rprev" title="Report preview" style="width:100%;height:50vh;border:0;border-radius:12px;
       box-shadow:inset 0 0 0 1px var(--ring);background:#fff"></iframe>
     <button class="btn" id="bMail" style="margin-top:14px">Email report</button>
@@ -4724,13 +4540,13 @@ function viewReport(M){
       <button class="btn secondary" id="bAddr">Change address</button>
     </div>
     <p class="cue" id="addrLine" style="margin:2px 2px 2px">No address saved yet</p>
-    <p class="cue" style="margin:8px 2px 6px"><b>Email report</b> copies the report as formatted tables
+    <p class="cue" style="margin:8px 2px 6px"><b>Email report</b> copies it as formatted tables
       and opens Mail — long-press in the message and Paste. The tables keep their layout in Mail and still
-      paste into Excel as columns. <b>Email as PDF</b> makes the full document, charts and all, and hands it
-      to the share sheet — choose Mail and it arrives as an attachment ready to address.</p>
+      paste into Excel as columns. <b>Email as PDF</b> makes the document and hands it to the share
+      sheet — choose Mail and it arrives as an attachment ready to address.</p>
     <p class="cue" id="pdfMsg" style="margin:-14px 2px 6px"></p>`;
   $('#rprev').srcdoc=html;
-  const subject='Shoulder rehab progress report — '+fmtFull(m.from)+' to '+fmtFull(m.to);
+  const subject=(m.who?m.who+' — ':'')+'training progress report — '+fmtFull(m.from)+' to '+fmtFull(m.to);
   const promptAddr=()=>{
     const a=(prompt('Send the report to which email address?', addr||'')||'').trim();
     if(!a) return null;
@@ -4745,7 +4561,7 @@ function viewReport(M){
     toast('Report copied — paste it into the email');
     const head='mailto:'+encodeURIComponent(addr)+'?subject='+encodeURIComponent(subject);
     setTimeout(()=>{ openMail(head+'&body='+
-      encodeURIComponent('Hi,\n\nMy shoulder rehab progress report is below.\n\n')); },900);
+      encodeURIComponent('Hi,\n\nMy training progress report is below.\n\n')); },900);
   };
   /* Not a single await before navigator.share: iOS only opens the share sheet
      from inside the tap that asked for it, and awaiting anything first spends
@@ -4754,11 +4570,11 @@ function viewReport(M){
     const msg=$('#pdfMsg');
     let file;
     try{
-      file=new File([reportPDF(m)],'shoulder-report-'+todayStr()+'.pdf',{type:'application/pdf'});
+      file=new File([reportPDF(m)],'training-report-'+todayStr()+'.pdf',{type:'application/pdf'});
     }catch(err){ msg.textContent='Could not build the PDF: '+err.message; return; }
     if(navigator.canShare&&navigator.canShare({files:[file]})){
       msg.textContent='';
-      navigator.share({files:[file],title:'Shoulder rehab progress report'})
+      navigator.share({files:[file],title:'Training progress report'})
         .catch(e=>{ if(e&&e.name!=='AbortError') msg.textContent='The share sheet would not open: '+e.message; });
       return;
     }
@@ -4940,117 +4756,58 @@ function pdfHeading(d,n,t){
   d.y-=4; d.line(PT.M,d.y,PT.W-PT.M,d.y,0.8,'0.78'); d.y-=13;
 }
 
-function pdfChart(d,name,pts){
-  const w=PT.W-2*PT.M, h=132;
-  d.room(h+58);
-  d.text(name,PT.M,9.5,{bold:true,rgb:PDF_INK}); d.y-=12;
-  const top=d.y, bot=d.y-h, padL=PT.M+32, padR=PT.W-PT.M-(pts.some(p=>p.reps!=null)?30:6);
-  const unit=pts.unit||(pts[0].kind==='bandKg'?'kg band':(pts[0].kind==='machine'?'level':'kg'));
-  const dual=pts.some(p=>p.reps!=null)&&!pts.unit;
-  const A=pts.pair?niceAxis(pts.flatMap(p=>[p.value,p.low]),3):niceAxis(pts.map(p=>p.value),3);
-  const B=dual?niceAxis(pts.filter(p=>p.reps!=null).map(p=>p.reps),3):null;
-  const X=i=>pts.length===1?(padL+padR)/2:padL+(padR-padL)*(i/(pts.length-1));
-  const Y=(v,ax)=>bot+(top-bot)*((v-ax.lo)/(ax.hi-ax.lo));
-  A.ticks.forEach((tv,i)=>{
-    const yy=Y(tv,A);
-    d.line(padL,yy,padR,yy,0.4,'0.88');
-    d.y=yy-2.5; d.text(String(tv),0,7,{rx:padL-4,rgb:PDF_MUTE});
-    if(B) d.text(String(B.ticks[i]),padR+4,7,{rgb:PDF_ORANGE});
-  });
-  if(B) d.poly(pts.map((p,i)=>p.reps==null?null:[X(i),Y(p.reps,B)]).filter(Boolean),PDF_ORANGE,1,true);
-  if(pts.pair) d.poly(pts.map((p,i)=>[X(i),Y(p.low,A)]),'0.60 0.75 0.92',1.2);
-  d.poly(pts.map((p,i)=>[X(i),Y(p.value,A)]),PDF_BLUE,1.4);
-  if(pts.length<=45) pts.forEach((p,i)=>d.dot(X(i),Y(p.value,A),1.7,PDF_BLUE));
-  /* clear of the lowest axis label, which sits just left of the plot */
-  d.y=bot-15;
-  d.text(fmtDate(pts[0].date),PT.M,7,{rgb:PDF_MUTE});
-  d.text(fmtDate(pts[pts.length-1].date),0,7,{rx:PT.W-PT.M,rgb:PDF_MUTE});
-  d.y-=10;
-  d.text(unit+(B?'   ·   '+(pts[0].mode==='secs'?'seconds':'reps')+' (dashed, right)':''),
-    PT.M,7,{rgb:PDF_MUTE});
-  d.y-=18;
-}
-
 function reportPDF(m){
   const d=pdfDoc(); d.page();
-  d.text('Shoulder rehabilitation',PT.M,20,{bold:true,rgb:PDF_INK}); d.y-=22;
+  d.text(m.who||'Training',PT.M,20,{bold:true,rgb:PDF_INK}); d.y-=22;
   d.text('progress report',PT.M,20,{bold:true,rgb:PDF_INK}); d.y-=20;
   d.text(fmtFull(m.from)+' — '+fmtFull(m.to),PT.M,9.5,{rgb:PDF_MUTE}); d.y-=12;
-  d.text(m.workouts.length+' sessions · '+m.perWeek.toFixed(1)+' per week · '+m.raised+
-    ' loads increased · '+m.painDays+' day(s) off with pain',PT.M,9.5,{rgb:PDF_MUTE});
+  d.text(m.workouts.length+' sessions · '+m.perWeek.toFixed(1)+' per week',PT.M,9.5,{rgb:PDF_MUTE});
   d.y-=20;
 
-  const z=sinceLastPhysio(m);
-  let n=1;
-  pdfHeading(d,n++,'Summary since last physio visit');
-  for(const ln of sinceLines(z,m)){
-    d.room(16);
-    for(const seg of pdfWrap(ln,PT.W-2*PT.M,9)){ d.text(seg,PT.M,9,{rgb:PDF_INK}); d.y-=12; }
-  }
-  d.y-=4;
-  if(z.changes.length){
-    pdfTable(d,pdfCols(['What changed','At the visit','Now'],[3.2,2.6,3.2]),
-      z.changes.map(c=>[c.name,c.from,c.to+(c.note?' ('+c.note+')':'')]));
-  }
-  if(z.notes.length){
-    d.room(28);
-    d.text('WHAT HE WROTE AT THE TIME',PT.M,8,{bold:true,rgb:PDF_MUTE}); d.y-=12;
-    pdfTable(d,pdfCols(['Date','Type','Note'],[1.8,1.4,6.8]),
-      z.notes.map(nt=>[fmtDate(nt.date),nt.label,nt.text]));
-  }
-
-  pdfHeading(d,n++,'Current programme');
-  for(const k of sessionKeys()){
-    const t=S.templates[k]; if(!t) continue;
+  pdfHeading(d,1,'Current programme');
+  for(const p of m.programme){
     d.room(60);
-    d.text(sessHeading(k),PT.M,9.5,{bold:true,rgb:PDF_INK}); d.y-=13;
-    pdfTable(d,pdfCols(['Exercise','Load','Sets','Reps'],[5,3,1,1.4],[0,0,1,1]),
-      t.exercises.flatMap(x=>tmplRows(x).map(r=>[r.name,r.load,r.sets,r.reps])));
+    d.text(p.key+' · '+p.name+(p.days.length?'   '+p.days.join(', '):''),PT.M,9.5,
+      {bold:true,rgb:PDF_INK});
+    d.y-=13;
+    pdfTable(d,pdfCols(['Exercise','Load','Sets × reps'],[4.4,2.6,1.8],[0,1,1]),
+      p.rows.map(r=>[r.name,r.load,r.vol]));
   }
 
-  if(weekPlanned()){
-    pdfHeading(d,n++,'Weekly schedule');
-    pdfTable(d,pdfCols(['Day','Session','Exercises'],[1.1,2.4,6],[0,0,0]),
-      weekRows().map(r=>[r.day,r.session,r.ex]));
+  pdfHeading(d,2,'Progression — week by week');
+  const groups=progGroups(m);
+  if(!groups.length){
+    d.text('Nothing logged yet for the exercises in the programme.',PT.M,9,{rgb:PDF_MUTE}); d.y-=14;
+  } else {
+    /* fifteen columns on A4 portrait: small type, and the week labels carry the
+       day and month only, which is all that fits and all that is needed */
+    const cols=pdfCols(['Exercise','Unit','Start'].concat(m.weeks.map(weekLabel),['Change']),
+      [2.9,1.15,0.8].concat(m.weeks.map(()=>0.70),[1.15]),
+      [0,0,1].concat(m.weeks.map(()=>1),[1]));
+    const rows=[];
+    for(const g of groups){
+      rows.push({visit:g.key+' · '+g.name+(g.days.length?'   '+g.days.join(', '):'')});
+      for(const r of g.rows) rows.push([progName(r),r.unit,r.start]
+        .concat(r.cells.map(v=>v==null?'·':v),[progChange(r)]));
+    }
+    pdfTable(d,cols,rows,{size:7});
+    d.room(40);
+    for(const ln of pdfWrap('Start is the first load ever logged, so the whole journey reads even '+
+      'though the columns cover '+m.weeks.length+' weeks. Where the load cannot move — a coloured '+
+      'band, bodyweight — the figure is reps or seconds, as the unit column says. A middot means '+
+      'the exercise was not done that week.',PT.W-2*PT.M,8)){
+      d.text(ln,PT.M,8,{rgb:PDF_MUTE}); d.y-=10;
+    }
   }
-  pdfHeading(d,n++,'Session log — most recent first');
-  pdfTable(d,pdfCols(['Date','Type','What','Notes'],[2,1.5,3.4,3.6]),
-    [...m.all].reverse().map(e=>e.type==='physio'
-      ? {visit:'PHYSIO APPOINTMENT · '+fmtFull(e.date)+
-          (e.comments?'  —  '+e.comments.replace(/\n/g,' · '):'')}
-      : [fmtDate(e.date),entryLabel(e),entryContent(e),
-         (e.note||e.comments||'').replace(/\n/g,' · ')]));
-
-  pdfHeading(d,n++,'Load progression');
-  pdfTable(d,pdfCols(['Exercise','First','','Latest','','Sessions'],[3.4,1.5,1.4,1.5,1.4,1],[0,0,0,0,0,1]),
-    m.prog.map(r=>[r.name,r.first.load,r.first.vol,r.latest.load,r.latest.vol,r.count]));
-
-  const bps=[...S.entries].filter(e=>e.type==='bp')
-    .sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'').localeCompare(b.time||''));
-  if(bps.length){
-    pdfHeading(d,n++,'Blood pressure');
-    pdfTable(d,pdfCols(['Date','Time','Systolic','Diastolic','Pulse','When'],
-      [2,1.2,1.3,1.3,1,2.2],[0,0,1,1,1,0]),
-      bps.map(e=>[fmtDate(e.date),e.time||'',e.sys,e.dia,e.pulse==null?'—':e.pulse,bpTagName(e.tag)]));
-  }
-
-  const charts=[...m.series.entries()]
-    .filter(([nm,pts])=>pts.length>1&&pts.unit!=='points'&&!pts.personal);
-  if(charts.length){
-    pdfHeading(d,n++,'Progress charts');
-    for(const [nm,pts] of charts) pdfChart(d,nm,pts);
-  }
-
-  pdfHeading(d,n++,'Full data');
-  pdfTable(d,pdfCols(['Date','Session','Exercise','Load','Sets','Reps'],
-    [2,1.2,3.4,2,1,1.2],[0,0,0,0,1,1]), m.rows.map(r=>[fmtDate(r[0]),r[1],r[2],r[3],r[4],r[5]]),{size:8});
 
   d.room(40);
-  d.y-=4;
-  d.text('Every figure is the load and repetition count entered in the app at the time of the',
-    PT.M,7.5,{rgb:PDF_MUTE}); d.y-=10;
-  d.text('session, not recalled afterwards. Weight and reps use separate scales on the charts.',
-    PT.M,7.5,{rgb:PDF_MUTE});
+  d.y-=6;
+  for(const ln of pdfWrap('Every figure is the load and repetition count entered in the Shoulder '+
+    'Trainer app at the time of the session, not recalled afterwards.'+(m.dropped
+      ? ' '+m.dropped+' exercise(s) logged earlier are no longer in the programme and are not shown.'
+      : ''),PT.W-2*PT.M,8)){
+    d.text(ln,PT.M,8,{rgb:PDF_MUTE}); d.y-=10;
+  }
   return pdfBytes(d.done());
 }
 

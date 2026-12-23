@@ -152,8 +152,12 @@ const active = (page) => page.evaluate(() => sessionKeys());
   t.check('the report no longer calls it current programme', !caps.includes('Rotator cuff'));
   t.check('but the report still has the sessions that are',
     caps.includes('Session B') && caps.includes('Session C'));
-  t.check('and the log still shows the workout done under it',
-    (await page.frameLocator('#rprev').locator('body').textContent()).includes('Band Pull-Apart'));
+  /* v70: an exercise out of the programme leaves the report rather than
+     cluttering it, but the foot says how many were left out */
+  t.check('its exercise leaves the report with it',
+    !(await page.frameLocator('#rprev').locator('body').textContent()).includes('Band Pull-Apart'));
+  t.check('and is counted at the foot instead',
+    (await page.evaluate(() => reportModel().dropped)) >= 1);
 
   // ---------- put it back ----------
   await go(page, 'session/E');

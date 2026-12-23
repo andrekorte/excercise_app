@@ -175,7 +175,8 @@ const EX = 'Lateral Raise 90/90';   // lives in Session A, 5 kg, 3 x 15
     return /home/.test(tmplRows(x)[0].load) && /city/.test(tmplRows(x)[0].load);
   }, EX));
   t.check('rather than a row per place', !body.includes(EX + ' · Home'));
-  t.check('the session log labels the place', /City/.test(body));
+  t.check('and the report names both places somewhere',
+    /home/i.test(body) && /city/i.test(body));
   t.check('home and gym are not compared as one progression',
     !/· 5 kg → 24 kg/.test(body));
 

@@ -1,4 +1,6 @@
-/* The physio report as a PDF, and the tap that hands it to the share sheet. */
+/* The progress report as a PDF, and the tap that hands it to the share sheet.
+   Most of what is checked here is the file itself — the cross-reference table,
+   the streams, the encoding — which has to be right or a viewer rejects it. */
 const fs = require('fs');
 const { BASE, suite, open, go } = require('./lib');
 const t = suite('pdf');
@@ -7,14 +9,30 @@ const t = suite('pdf');
   const { browser, page, errs } = await open();
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForTimeout(900);
-  // something from every section, so the document exercises all of them
+  // enough training to fill both sections, plus entry types the report leaves out
   await page.evaluate(async () => {
+    await kvSet('reportName', 'André Korte');
     await entryPut({ id: 'bpA', type: 'bp', date: '2026-09-27', time: '08:30', createdAt: 1,
       sys: 113, dia: 76, pulse: 82, tag: 'post', comments: '' });
     await entryPut({ id: 'medA', type: 'meditation', date: '2026-09-28', createdAt: 2,
       afterWake: true, outside: true, minutes: 10, timed: true, points: 3 });
-    await entryPut({ id: 'swimA', type: 'swim', date: '2026-09-20', createdAt: 3,
-      laps: 20, style: 'front crawl', comments: '' });
+    const iso = (b) => { const d = new Date(); d.setDate(d.getDate() - b);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+             '-' + String(d.getDate()).padStart(2, '0'); };
+    const keys = sessionKeys();
+    for (let w = 15; w >= 0; w--) for (let i = 0; i < 2; i++) {
+      const k = keys[(w * 2 + i) % keys.length], tpl = S.templates[k]; if (!tpl) continue;
+      const back = w * 7 + i * 3;
+      await entryPut({ id: uid(), type: 'workout', session: k, sessions: [k], date: iso(back),
+        createdAt: Date.now() - back * 86400000, note: '',
+        exercises: tpl.exercises.map((e) => {
+          const L = JSON.parse(JSON.stringify(e.load));
+          if (typeof L.value === 'number') L.value = L.value + (15 - w);
+          return { name: e.name, cue: e.cue, load: L, sets: e.sets, reps: e.reps,
+            mode: e.mode, skipped: false, place: tmplPlace(e), level: tmplLevel(e),
+            youtube: '', videoId: null, videoOwned: false };
+        }) });
+    }
     await loadState();
   });
   await go(page, 'report');
@@ -39,7 +57,7 @@ const t = suite('pdf');
 
   t.check('it is a PDF', raw.startsWith('%PDF-1.'));
   t.check('and a complete one', raw.trimEnd().endsWith('%%EOF'));
-  t.check('of a sensible size', buf.length > 8000 && buf.length < 4e6);
+  t.check('of a sensible size', buf.length > 4000 && buf.length < 4e6);
 
   // Fast enough to run inside the tap. iOS only opens the share sheet for a
   // handler that is still inside its user gesture, so this is not a nicety.
@@ -61,7 +79,8 @@ const t = suite('pdf');
 
   const pages = (raw.match(/\/Type \/Page[^s]/g) || []).length;
   const declared = parseInt((raw.match(/\/Count (\d+)/) || [])[1], 10);
-  t.check('more than one page', pages > 1);
+  /* the point of v70: four months of training is one or two pages, not eight */
+  t.check('a whole programme fits on a page or two', pages >= 1 && pages <= 2);
   t.check('the page tree count matches the pages', pages === declared);
   t.check('stream lengths match their streams', await page.evaluate(() => {
     const bytes = reportPDF(reportModel());
@@ -75,19 +94,18 @@ const t = suite('pdf');
     return ok;
   }));
 
-  // --- the content ---
-  t.check('titled', raw.includes('Shoulder rehabilitation'));
-  t.check('has the summary', raw.includes('1. SUMMARY SINCE LAST PHYSIO VISIT'));
-  t.check('has the programme', raw.includes('2. CURRENT PROGRAMME'));
-  t.check('has the session log', raw.includes('3. SESSION LOG'));
-  t.check('has the progression', raw.includes('4. LOAD PROGRESSION'));
-  t.check('has the blood pressure', raw.includes('5. BLOOD PRESSURE'));
-  t.check('has the charts', raw.includes('PROGRESS CHARTS'));
-  t.check('has the full data', raw.includes('FULL DATA'));
-  t.check('the readings are in it', raw.includes('113') && raw.includes('After workout'));
+  // --- the content: two sections, and only two ---
+  t.check('headed with his name', raw.includes('Andr'));
+  t.check('has the programme', raw.includes('1. CURRENT PROGRAMME'));
+  t.check('has the progression', raw.includes('2. PROGRESSION'));
+  t.check('and stops there', !raw.includes('3. '));
+  t.check('no summary pinned to an appointment', !/SUMMARY SINCE/i.test(raw));
+  t.check('no session log', !/SESSION LOG/i.test(raw));
+  t.check('no full-data dump', !/FULL DATA/i.test(raw));
+  t.check('blood pressure is left out', !/BLOOD PRESSURE/i.test(raw));
   t.check('meditation is left out, as it is everywhere else',
     !/meditat/i.test(raw.replace(/\/[A-Za-z]+/g, '')));
-  t.check('charts are drawn as vectors, not pictures', raw.includes(' l\n') || / l /.test(raw));
+  t.check('the sessions are named', raw.includes('Session A'));
   t.check('no image objects at all', !raw.includes('/Subtype /Image'));
 
   // Helvetica is a standard font, so nothing is embedded and the file stays small
@@ -126,8 +144,8 @@ const t = suite('pdf');
   });
   t.check('tapping shares a file', !!shared.files && shared.files.length === 1);
   t.check('it is a PDF', shared.files[0].type === 'application/pdf');
-  t.check('named for the day', /^shoulder-report-\d{4}-\d{2}-\d{2}\.pdf$/.test(shared.files[0].name));
-  t.check('with real bytes in it', shared.files[0].size > 8000);
+  t.check('named for the day', /^training-report-\d{4}-\d{2}-\d{2}\.pdf$/.test(shared.files[0].name));
+  t.check('with real bytes in it', shared.files[0].size > 4000);
   t.check('the share sheet still has permission to open', shared.activation !== false);
 
   // --- and when the phone will not take a file ---
@@ -144,6 +162,10 @@ const t = suite('pdf');
   t.check('it saves the file instead', /\.pdf$/.test(fell.downloaded || ''));
   t.check('and says where it went', /downloads/i.test(fell.msg));
 
+  await page.evaluate(async () => {
+    for (const e of S.entries.filter((x) => x.type === 'workout')) await entryDel(e.id);
+    await kvSet('reportName', '');
+  });
   await browser.close();
   t.end(errs);
 })().catch((e) => { console.error(e); process.exit(1); });

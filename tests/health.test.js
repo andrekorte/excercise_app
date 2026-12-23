@@ -147,7 +147,10 @@ const healthDays = (page) => page.evaluate(() =>
   await page.waitForTimeout(1100);
   const rep = await page.frameLocator('#rprev').locator('body').textContent();
   t.check('the report has no sleep chart', !rep.includes('Heart rate variability'));
-  t.check('the report still has its own charts', rep.includes('Progress charts'));
+  /* v70 dropped the chart section; the report is the programme and the
+     week-by-week table, and imported body data stays out of both */
+  t.check('the report still has its two sections',
+    rep.includes('Current programme') && rep.includes('Progression'));
   t.check('but the coach is told about it', await page.evaluate(() =>
     /SLEEP, RECOVERY AND WEIGHT/.test(coachData())));
 
