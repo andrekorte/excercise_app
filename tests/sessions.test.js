@@ -56,7 +56,7 @@ const active = (page) => page.evaluate(() => sessionKeys());
 
   // ---------- it shows up everywhere A, B and C do ----------
   await go(page, 'capture');
-  t.check('four sessions to pick from', (await page.locator('.pickbtn:not(.activity)').count()) === 4);
+  t.check('four sessions to pick from', (await page.locator('.pickbtn:not(.activity):not(#bCustom)').count()) === 4);
   t.check('D is one of them', (await page.textContent('body')).includes('Rotator cuff & band work'));
 
   await go(page, 'settings');
@@ -142,7 +142,7 @@ const active = (page) => page.evaluate(() => sessionKeys());
   t.check('its day was given back', (await page.evaluate(() => S.plan[2])) === null);
 
   await go(page, 'capture');
-  t.check('the picker is back to three', (await page.locator('.pickbtn:not(.activity)').count()) === 3);
+  t.check('the picker is back to three', (await page.locator('.pickbtn:not(.activity):not(#bCustom)').count()) === 3);
   await go(page, 'settings');
   t.check('it is listed as out of the programme',
     (await page.locator('.sectionlabel:text("Not in the programme")').count()) === 1);

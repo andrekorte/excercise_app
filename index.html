@@ -133,6 +133,20 @@ main{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:to
 .badge.bike{background:var(--tint-k-bg); color:var(--tint-k-ink)}
 .badge.med{background:var(--tint-m-bg); color:var(--tint-m-ink)}
 
+.badge.custom{background:var(--tint-g-bg); color:var(--tint-g-ink)}
+.pickex{display:flex; align-items:center; gap:11px; padding:11px 2px; cursor:pointer;
+  border-top:1px solid var(--grid)}
+.pickex:first-child{border-top:0}
+.pickex .tick{width:26px; height:26px; border-radius:50%; flex:none; display:grid; place-items:center;
+  box-shadow:inset 0 0 0 2px var(--grid); color:transparent}
+.pickex.on .tick{background:var(--accent); box-shadow:none; color:#fff}
+.pickex .nm{flex:1; min-width:0}
+.pickex .nm b{display:block; font-weight:650; font-size:15.5px}
+.pickex .nm span{display:block; color:var(--muted); font-size:13px; margin-top:1px}
+.pickex:active{opacity:.6}
+.pickbar{position:sticky; bottom:var(--kb,0px); background:var(--page); padding:10px 0 4px; margin-top:4px}
+.pickbar .btn{margin:0}
+.pickbar .btn:disabled{background:var(--ring); color:var(--muted)}
 .weekline{color:var(--muted); font-size:13px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; margin:16px 2px 10px}
 .sectionlabel{font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); margin:20px 2px 8px; display:flex; align-items:center; gap:7px}
 .empty{color:var(--muted); text-align:center; padding:28px 10px; font-size:15px}
@@ -459,7 +473,7 @@ a.plain{color:var(--accent); text-decoration:none; font-weight:600}
 
 <script>
 'use strict';
-const APP_VER='v70';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v71';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 const DB_NAME='shoulder-trainer', DB_VER=1;
 let db=null;
@@ -526,9 +540,17 @@ function seedTemplates(){
    falls in after C on its own. */
 const SESS_TINTS=['a','b','c','d','e','f','g','h'];
 const sessKeyOk=k=>/^[A-Z][A-Z0-9]?$/.test(k);
+/* A one-off session: whatever he ticks on the way in, rather than a template.
+   Lower case, so it can never collide with a session key he adds himself, and
+   deliberately not in S.templates — it is not part of the programme, does not
+   appear in the report's programme section and cannot be scheduled on a day. */
+const CUSTOM='custom';
+/* how a session reads on a badge, where the bare key is not enough */
+const sessTag=k=>k===CUSTOM?'Custom':k;
 const allSessionKeys=()=>Object.keys(S.templates||{}).sort();
 const sessionKeys=()=>allSessionKeys().filter(k=>!S.templates[k].archived);
-const sessName=k=>(S.templates&&S.templates[k]?S.templates[k].name:'Session '+k);
+const sessName=k=>k===CUSTOM?'Custom session'
+  :(S.templates&&S.templates[k]?S.templates[k].name:'Session '+k);
 /* one badge colour per session, handed out in key order and cycling past eight */
 function applySessionTints(){
   let el=document.getElementById('sessTint');
@@ -628,6 +650,8 @@ async function loadState(){
   await migratePlaces(t);
   S.plan=(await kvGet('weekPlan'))||[null,null,null,null,null,null,null];
   S.reportName=(await kvGet('reportName'))||'';
+  /* the ids he ticked for the last one-off session, so "same as last time" works */
+  S.customPick=(await kvGet('customPick'))||[];
   await seedHistory();
   S.entries=(await entryAll()).sort((a,b)=> (b.date.localeCompare(a.date)) || (b.createdAt-a.createdAt));
   // one-workout-per-day model: legacy entries carry a single `session`
@@ -1023,6 +1047,7 @@ function render(){
   try{
     if(parts[0]==='home') return viewHome(M);
     if(parts[0]==='capture'&&!parts[1]) return viewPick(M);
+    if(parts[0]==='pick') return viewCustomPick(M);
     if(parts[0]==='capture') return viewCapture(M,parts[1],null);
     if(parts[0]==='physio') return viewSimple(M,'physio',parts[1]||null);
     if(parts[0]==='injury') return viewSimple(M,'injury',parts[1]||null);
@@ -1071,7 +1096,7 @@ function viewHome(M){
     const js=justSaved; justSaved=null;
     quickReady().then(ok=>{
       if(!ok||location.hash.replace(/^#/,'')!=='home'&&location.hash!=='') return;
-      const t=S.templates[js.session];
+      const t={name:sessName(js.session)};
       quickCard($('#feed').parentNode,'Feedback on that session?',
         'I have just finished '+(t?t.name:'Session '+js.session)+' — it is in the data, dated '+
         todayStr()+'. How did it go against the last few, and what should I change next time?','Yes')
@@ -1086,9 +1111,9 @@ function viewHome(M){
   if(dr){
     const p=draftProgress(dr);
     const c=document.createElement('div'); c.className='card resume';
-    c.innerHTML=`<div class="cardhead"><span class="badge ${dr.session}">${dr.session}</span>
+    c.innerHTML=`<div class="cardhead"><span class="badge ${dr.session}">${esc(sessTag(dr.session))}</span>
         <span class="date">Workout in progress</span></div>
-      <div class="cardsub">${esc(S.templates[dr.session]?S.templates[dr.session].name:'Session '+dr.session)} ·
+      <div class="cardsub">${esc(sessName(dr.session))} ·
         ${p.done} of ${p.total} done${p.sets?' · '+p.sets+' set'+(p.sets>1?'s':'')+' in progress':''}</div>
       <div class="btnrow" style="margin:11px 0 0">
         <button class="btn small" id="bResume">Resume</button>
@@ -1123,7 +1148,7 @@ function viewHome(M){
     let badge,sub;
     if(e.type==='workout'){
       const sl=e.sessions&&e.sessions.length?e.sessions:[e.session];
-      badge=`<span class="badge ${sl[0]}">${sl.join('+')}</span>`;
+      badge=`<span class="badge ${sl[0]}">${esc(sl.map(sessTag).join('+'))}</span>`;
       const done=e.exercises.filter(x=>!x.skipped).length, skip=e.exercises.length-done;
       sub=done+' exercise'+(done!==1?'s':'')+(skip?', '+skip+' skipped':'')+(e.note?' · note':'');
     } else if(e.type==='physio'){
@@ -1165,6 +1190,14 @@ function viewPick(M){
   }
   if(planned) M.insertAdjacentHTML('beforeend',
     `<p class="cue" style="margin:6px 2px 0">${esc(sessName(planned))} is scheduled for today — any session can still be captured.</p>`);
+  /* a session that is not in the programme: tick what you feel like today */
+  { const n=(S.customPick||[]).filter(id=>libEx(id)).length;
+    const b=document.createElement('button'); b.className='pickbtn'; b.id='bCustom';
+    b.innerHTML=`<span class="badge custom">${ico('plus',15)}</span>
+      <span class="pickmain"><span class="pickname">Custom session</span><br>
+      <span class="picksub">${n?'Tick what you are doing — '+n+' last time':'Tick the exercises you are doing today'}</span></span>`;
+    b.onclick=()=>nav('pick');
+    M.appendChild(b); }
   /* activities live below the sessions, set apart by a labelled divider */
   M.insertAdjacentHTML('beforeend','<div class="pickdiv"><span>Other activity</span></div>');
   [['swim','waves','Swimming','laps and stroke'],
@@ -1177,6 +1210,86 @@ function viewPick(M){
     b.onclick=()=>nav(route);
     M.appendChild(b);
   });
+}
+
+/* Tick the exercises for a one-off session. Grouped the way the programme is,
+   because that is the order he knows them in, with anything that belongs to no
+   session at the foot — still loggable, which is the point of the library. */
+function viewCustomPick(M){
+  setBar('Custom session','capture'); setTab('home');
+  /* nothing is pre-ticked: a one-off should be a deliberate pick every time.
+     Repeating the last one is a single tap on the button below instead. */
+  const chosen=new Set();
+  const last=(S.customPick||[]).filter(id=>libEx(id));
+  const groups=[];
+  const placed=new Set();
+  for(const k of sessionKeys()){
+    const items=(S.templates[k].exercises||[]).filter(e=>!placed.has(e.id));
+    items.forEach(e=>placed.add(e.id));
+    if(items.length) groups.push({label:k+' · '+sessName(k), items});
+  }
+  const loose=libAll().filter(e=>!placed.has(e.id));
+  if(loose.length) groups.push({label:'Not in a session', items:loose});
+  if(!groups.length){
+    M.innerHTML='<p class="empty">No exercises yet — add some under Exercises.</p>';
+    return;
+  }
+
+  const head=document.createElement('p');
+  head.className='cue'; head.style.margin='0 2px 12px';
+  head.textContent='Tick what you are doing today. It is logged as a one-off, '+
+    'so it does not change your programme.';
+  M.appendChild(head);
+
+  if(last.length){
+    const again=document.createElement('button');
+    again.className='btn secondary'; again.style.marginBottom='14px';
+    again.textContent='Same as last time · '+last.length+' exercise'+(last.length===1?'':'s');
+    again.onclick=()=>{ chosen.clear(); last.forEach(id=>chosen.add(id)); paintAll(); };
+    M.appendChild(again);
+  }
+
+  const rows=[];
+  for(const g of groups){
+    M.insertAdjacentHTML('beforeend','<div class="sectionlabel">'+esc(g.label)+'</div>');
+    const card=document.createElement('div'); card.className='card';
+    for(const e of g.items){
+      const row=document.createElement('div');
+      row.className='pickex'+(chosen.has(e.id)?' on':'');
+      row.innerHTML='<span class="tick">'+ico('check',15)+'</span>'+
+        '<span class="nm"><b>'+esc(e.name)+'</b><span>'+
+        esc(hasPlaces(e)
+          ? e.places.map(pl=>fmtLoad(pl.load,null)+' '+pl.name.toLowerCase()).join(' · ')
+          : fmtLoad(e.load,tmplLevel(e))+' · '+fmtVol(e))+'</span></span>';
+      row.onclick=()=>{
+        chosen.has(e.id)?chosen.delete(e.id):chosen.add(e.id);
+        row.classList.toggle('on',chosen.has(e.id));
+        paintBar();
+      };
+      rows.push({id:e.id, row});
+      card.appendChild(row);
+    }
+    M.appendChild(card);
+  }
+
+  const bar=document.createElement('div'); bar.className='pickbar';
+  const go=document.createElement('button'); go.className='btn';
+  bar.appendChild(go); M.appendChild(bar);
+  const paintBar=()=>{
+    const n=chosen.size;
+    go.textContent=n?'Start session · '+n+' exercise'+(n===1?'':'s'):'Tick at least one exercise';
+    go.disabled=!n;
+  };
+  const paintAll=()=>{ rows.forEach(r=>r.row.classList.toggle('on',chosen.has(r.id))); paintBar(); };
+  paintBar();
+  go.onclick=async()=>{
+    if(!chosen.size) return;
+    /* kept in the order the programme lists them, not the order he tapped */
+    S.customPick=rows.filter(r=>chosen.has(r.id)).map(r=>r.id);
+    await kvSet('customPick',S.customPick);
+    clearDraft();                      /* a fresh pick starts a fresh workout */
+    nav('capture/'+CUSTOM);
+  };
 }
 
 /* Capture new (sessionKey set) or edit existing workout (editId set) */
@@ -1217,11 +1330,15 @@ function viewCapture(M,sessionKey,editId){
     entry=JSON.parse(JSON.stringify(src)); isEdit=true; sessionKey=entry.session;
     setBar('Edit Workout','entry/'+editId);
   } else {
-    const t=S.templates[sessionKey];
-    if(!t){ nav('capture'); return; }
+    /* a one-off session is whatever he ticked; everything else is its template */
+    const t=sessionKey===CUSTOM?null:S.templates[sessionKey];
+    const src=sessionKey===CUSTOM
+      ? (S.customPick||[]).map(libEx).filter(Boolean)
+      : (t?t.exercises:null);
+    if(!src||!src.length){ nav(sessionKey===CUSTOM?'pick':'capture'); return; }
     entry={
       id:uid(), type:'workout', session:sessionKey, sessions:[sessionKey], date:todayStr(), createdAt:Date.now(), note:'',
-      exercises:t.exercises.map(e=>({
+      exercises:src.map(e=>({
         name:e.name, cue:e.cue, load:JSON.parse(JSON.stringify(e.load)),
         sets:e.sets, reps:e.reps, mode:e.mode, skipped:false, level:tmplLevel(e), place:tmplPlace(e),
         youtube:e.youtube||'', videoId:e.videoId||null, videoOwned:false
@@ -1270,7 +1387,7 @@ function viewCapture(M,sessionKey,editId){
         r.skipped=!!dx.skipped;
       }
     }
-    setBar('Session '+sessionKey,'capture');
+    setBar(sessName(sessionKey),'capture');
   }
   const wrap=document.createElement('div');
   wrap.innerHTML=`<div class="field"><label>Date</label><input type="date" id="fDate" value="${entry.date}" max="${todayStr()}"></div>
@@ -1563,7 +1680,7 @@ function viewCapture(M,sessionKey,editId){
     if(!ok||location.hash.indexOf('capture/')<0) return;
     const t=S.templates[sessionKey];
     quickCard($('#main'),'Get coach advice for the session',
-      'I am about to do '+(t?t.name:'Session '+sessionKey)+'. Looking at how my last few '+
+      'I am about to do '+sessName(sessionKey)+'. Looking at how my last few '+
       (t?t.name:sessionKey)+' sessions went and anything I noted about them, what should I push '+
       'and what should I be careful with today?','Yes');
   });
@@ -1634,7 +1751,7 @@ function viewCapture(M,sessionKey,editId){
     nav('home');
   };
   /* nothing here is lost by leaving, so the way out is Back rather than Cancel */
-  formBar(isEdit?'Edit Workout':'Session '+sessionKey, isEdit?('entry/'+editId):'capture', doSave,
+  formBar(isEdit?'Edit Workout':sessName(sessionKey), isEdit?('entry/'+editId):'capture', doSave,
     isEdit?null:{cancel:'Back', save:'Done'});
   $('#bSave').onclick=doSave;
 }
@@ -1778,7 +1895,8 @@ function viewDetail(M,id){
   if(!e){ setBar('Entry','home'); M.innerHTML='<p class="empty">Entry not found.</p>'; return; }
   if(e.type==='workout'){
     const sl=e.sessions&&e.sessions.length?e.sessions:[e.session];
-    setBar('Session '+sl.join('+')+' · '+fmtDate(e.date),'home');
+    setBar((sl.length===1&&sl[0]===CUSTOM?'Custom session':'Session '+sl.map(sessTag).join('+'))+
+      ' · '+fmtDate(e.date),'home');
     const rows=e.exercises.map(x=>{
       const hasVid=x.videoId||ytId(x.youtube);
       return `<tr><td>${esc(x.name)}${hasVid?' <button class="videobtn" data-v="'+esc(x.name)+'" style="width:26px;height:26px">'+ico('play',12)+'</button>':''}${x.skipped?'<br><span class="skiptag">SKIPPED</span>':''}</td>
