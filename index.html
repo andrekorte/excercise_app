@@ -477,7 +477,7 @@ a.plain{color:var(--accent); text-decoration:none; font-weight:600}
 
 <script>
 'use strict';
-const APP_VER='v73';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v74';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 const DB_NAME='shoulder-trainer', DB_VER=1;
 let db=null;
@@ -1712,11 +1712,21 @@ function viewCapture(M,sessionKey,editId){
   /* a word before he starts, offered rather than forced */
   if(!isEdit) quickReady().then(ok=>{
     if(!ok||location.hash.indexOf('capture/')<0) return;
-    const t=S.templates[sessionKey];
-    quickCard($('#main'),'Get coach advice for the session',
-      'I am about to do '+sessName(sessionKey)+'. Looking at how my last few '+
-      (t?t.name:sessionKey)+' sessions went and anything I noted about them, what should I push '+
-      'and what should I be careful with today?','Yes');
+    /* Name the exercises. Without them the coach only had the session's name to
+       go on, which says nothing at all for a one-off, so it reached for the
+       whole programme and advised on legs and lat pulldown on a day with
+       neither in it. Read at the moment he taps, so adding or removing one
+       first is reflected. */
+    quickCard($('#main'),'Get coach advice for the session',()=>{
+      const names=entry.exercises.filter(x=>!x.skipped).map(x=>x.name);
+      return 'I am about to do '+sessName(sessionKey)+
+        (sessionKey===CUSTOM?', a one-off I put together myself rather than one of my usual sessions':'')+
+        '. Today it is exactly these '+names.length+' exercise'+(names.length===1?'':'s')+
+        ' and nothing else: '+names.join(', ')+
+        '. Advise me on these only — ignore anything in my programme that is not on that list. '+
+        'Looking at how each of them has gone recently and anything I noted about them, '+
+        'what should I push today and what should I be careful with?';
+    },'Yes');
   });
 
   $('#bAddEx').onclick=()=>{
@@ -3480,9 +3490,59 @@ const aiSessions=()=>kvGet('aiSessions').then(v=>Array.isArray(v)?v:[]);
 const aiSaveSessions=v=>kvSet('aiSessions',v.slice(-AI_MAXSESS));
 
 /* everything the coach is allowed to see, as plain text */
+/* What each entry is, for the coach's log. The report used to carry these and
+   lost them in v70 when it was cut down for the physio — the coach reads the
+   same text, so it quietly lost the session log, the full per-exercise data
+   and every note he had written about pain. It gets them back here, where
+   trimming for a clinician cannot take them away again. */
+const coachLabel=e=>e.type==='workout'
+  ? (e.sessions&&e.sessions.length?e.sessions:[e.session]).map(sessTag).join('+')
+  : ({physio:'Physio', injury:'Pain', swim:'Swim', bike:'Bike', run:'Run'}[e.type]||e.type);
+const coachWhat=e=>{
+  if(e.type==='workout'){ const n=e.exercises.filter(x=>!x.skipped).length;
+    return n+' exercise'+(n===1?'':'s'); }
+  if(e.type==='swim') return (e.laps||0)+' laps · '+(e.style||'');
+  if(e.type==='bike') return (e.km||0)+' km';
+  if(e.type==='run') return e.km?e.km+' km':'run';
+  return e.type==='physio'?'appointment':'no training';
+};
+const COACH_ROWS=1200;          /* a soft ceiling, so years of data stay sendable */
+/* Every session he has logged and every exercise in it, his own words included */
+function coachHistory(){
+  const L=[], tab=a=>a.join('\t');
+  const all=[...S.entries]
+    .filter(e=>['workout','physio','injury','run','swim','bike'].includes(e.type))
+    .sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt-b.createdAt);
+  if(!all.length) return '';
+  L.push('');
+  L.push('EVERY SESSION HE HAS LOGGED, OLDEST FIRST — including the days off and');
+  L.push('what he wrote at the time. His notes are the only place his own experience');
+  L.push('is recorded, so read them as carefully as the numbers.');
+  L.push(tab(['Date','What','Content','What he wrote']));
+  for(const e of all) L.push(tab([e.date,coachLabel(e),coachWhat(e),
+    (e.note||e.comments||'').replace(/\n/g,' · ')]));
+
+  const rows=[];
+  for(const e of all){
+    if(e.type!=='workout') continue;
+    const sl=(e.sessions&&e.sessions.length?e.sessions:[e.session]).map(sessTag).join('+');
+    for(const x of e.exercises||[]) rows.push([e.date,sl,x.name,
+      x.skipped?'SKIPPED':fmtLoad(x.load,x.level||x.place),
+      x.skipped?'':x.sets,x.skipped?'':(x.reps+(x.mode==='secs'?' s':''))]);
+  }
+  if(rows.length){
+    const cut=rows.length>COACH_ROWS;
+    L.push('');
+    L.push('EVERY EXERCISE OF EVERY SESSION — all of them, including ones that have');
+    L.push('since left the programme'+(cut?'; the oldest rows are left off':''));
+    L.push(tab(['Date','Session','Exercise','Load','Sets','Reps']));
+    for(const r of rows.slice(-COACH_ROWS)) L.push(tab(r));
+  }
+  return L.join('\n');
+}
 function coachData(){
   const m=reportModel();
-  const L=[reportText(m)];
+  const L=[reportText(m), coachHistory()];
   const meds=S.entries.filter(e=>e.type==='meditation')
     .sort((a,b)=>a.date.localeCompare(b.date));
   if(meds.length){
@@ -3662,6 +3722,8 @@ function aiHtml(t){
    nothing — and the brevity is asked for in the question instead. */
 const QUICK_CAP=' Three short sentences at most, 60 words. No greeting, no preamble, no list, no sign-off.';
 function quickCard(host,label,question,cta){
+  /* the question can be a function, so a card made at the top of a session
+     still asks about the session as it stands when he taps it */
   const card=document.createElement('div'); card.className='aicard';
   card.innerHTML=`<div class="aihead">${ico('spark',15)}<span>${esc(label)}</span><span class="spacer"></span>`+
     `<button class="ainope">Not now</button><button class="aiask">${esc(cta)}</button></div>`+
@@ -3674,6 +3736,7 @@ function quickCard(host,label,question,cta){
     out.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
     try{
       const key=await aiKey(); if(!key) throw new Error('No API key saved yet.');
+      question=(typeof question==='function')?question():question;
       const system=coachSystem(await aiAbout(),await aiSessions(),await aiBrief(),await aiFacts());
       let acc='';
       const r=await aiStream(key,system,[{role:'user',content:question+QUICK_CAP}],
