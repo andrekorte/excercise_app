@@ -336,7 +336,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 
 <script>
 'use strict';
-const APP_VER='v6';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v7';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 /* The store keeps the name it was created with. Browser storage belongs to the
    whole site rather than to one folder, so leaving these alone is what lets the
@@ -2486,11 +2486,19 @@ function fitShell(){
   const reaches=!(portrait&&short>2&&sat>2);
   root.style.setProperty('--sabEff',(reaches?Math.min(sab,34):0)+'px');
 }
-/* how much of the page the keyboard is sitting on top of */
+/* How much of the page the keyboard is sitting on top of.
+   Measured against the height the shell is being held at, NOT against
+   window.innerHeight. On this phone innerHeight shrinks with the keyboard just
+   as visualViewport does, so innerHeight - vv.height came out as zero: the app
+   decided there was no keyboard, reserved no room to scroll past it, and the
+   note field stayed underneath it. shellH is the height from before the
+   keyboard arrived, which is the only thing here that does not move. */
 function fitKb(){
   const vv=window.visualViewport;
-  const over=(vv&&editing())
-    ? Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop)) : 0;
+  const base=shellH||window.innerHeight;
+  let over=(vv&&editing())
+    ? Math.max(0,Math.round(base-vv.height-vv.offsetTop)) : 0;
+  if(over>base*0.75) over=0;           /* nonsense reading: reserve nothing */
   document.documentElement.style.setProperty('--kb',over+'px');
   return over;
 }
@@ -2502,7 +2510,7 @@ function showField(el){
   const vv=window.visualViewport;
   const m=M.getBoundingClientRect(), r=el.getBoundingClientRect();
   const floor=Math.min(m.bottom, vv?vv.offsetTop+vv.height:m.bottom);
-  const pad=14;
+  const pad=18;          /* clear of the keyboard's own accessory bar */
   if(r.bottom>floor-pad) M.scrollTop+=r.bottom-(floor-pad);
   else if(r.top<m.top+pad) M.scrollTop-=(m.top+pad)-r.top;
 }
