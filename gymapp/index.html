@@ -197,6 +197,10 @@ textarea{min-height:96px; resize:vertical}
 .skipbtn{border:0; border-radius:999px; padding:6px 13px; font-size:13px; font-weight:600;
   background:var(--page); color:var(--ink-2); box-shadow:inset 0 0 0 1px var(--ring); cursor:pointer; font-family:inherit}
 .skipbtn.on{background:var(--tint-i-bg); color:var(--tint-i-ink); box-shadow:none}
+.rmbtn{border:0; border-radius:999px; width:30px; height:30px; flex:none; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center;
+  background:none; color:var(--muted)}
+.rmbtn:active{background:var(--tint-i-bg); color:var(--tint-i-ink)}
 .videobtn{border:0; border-radius:999px; width:32px; height:32px;
   display:inline-flex; align-items:center; justify-content:center; flex:none;
   background:var(--raised); color:var(--accent); box-shadow:inset 0 0 0 1px var(--ring); cursor:pointer}
@@ -332,7 +336,7 @@ details.datatable td:last-child,details.datatable th:last-child{text-align:right
 
 <script>
 'use strict';
-const APP_VER='v5';   /* bumped with the service worker so the build is visible in the app */
+const APP_VER='v6';   /* bumped with the service worker so the build is visible in the app */
 /* ================= IndexedDB ================= */
 /* The store keeps the name it was created with. Browser storage belongs to the
    whole site rather than to one folder, so leaving these alone is what lets the
@@ -928,6 +932,10 @@ function viewCapture(M,sessionKey,editId){
   let entry, isEdit=false, draftEx={};
   const preSaved=new Set();        /* names this day already has logged for this session */
   const preSets=new Map();         /* and how many sets of each were got through */
+  /* exercises he has taken off today's list by hand. Kept in the draft, or
+     leaving the screen and coming back would bring them all straight back,
+     since the list is rebuilt from the template each time. */
+  const removed=new Set();
   if(editId){
     const src=S.entries.find(x=>x.id===editId);
     if(!src){ M.innerHTML='<p class="empty">Entry not found.</p>'; setBar('Edit','home'); return; }
@@ -975,6 +983,10 @@ function viewCapture(M,sessionKey,editId){
           level:tmplLevel(te), place:tmplPlace(te),
           youtube:te.youtube||'', videoId:te.videoId||null, videoOwned:false});
       }
+      if(Array.isArray(d.removed)){
+        d.removed.forEach(n=>removed.add(n));
+        entry.exercises=entry.exercises.filter(x=>!removed.has(x.name));
+      }
       for(const r of entry.exercises){
         const dx=draftEx[r.name]; if(!dx) continue;
         if(dx.load!==undefined&&r.load) r.load.value=dx.load;
@@ -1011,7 +1023,8 @@ function viewCapture(M,sessionKey,editId){
         skipped:!!x.skipped, done:doneSet.has(x), setsDone:setCounts.get(x)||0};
     });
     const dEl=$('#fDate'), nEl=$('#fNote');
-    writeDraft({session:sessionKey, date:dEl?dEl.value:entry.date, note:nEl?nEl.value:'', ex});
+    writeDraft({session:sessionKey, date:dEl?dEl.value:entry.date, note:nEl?nEl.value:'', ex,
+      removed:[...removed]});
   };
   if(!isEdit) draftFlush=saveDraftNow;
   /* ---- saving as you go ----
@@ -1104,9 +1117,10 @@ function viewCapture(M,sessionKey,editId){
       const rows=entry.exercises.filter(x=>didSets(x)>0).map(record);
       /* something this visit put on and he has since unticked comes straight back
          off; one that was already logged today waits for Save, which asks first */
-      const drop=entry.exercises
+      const drop=[...new Set(entry.exercises
         .filter(x=>didSets(x)===0&&autoNames.has(x.name)&&!preSaved.has(x.name))
-        .map(x=>x.name);
+        .map(x=>x.name)
+        .concat([...removed]))];
       if(!rows.length&&!drop.length){ autoLine(); return; }
       const b=await writeDay(date,rows,drop,curNote());
       if(!b){ autoNames.clear(); noteBase=null; autoDate=null; autoCount=0; autoLine(); return; }
@@ -1140,13 +1154,33 @@ function viewCapture(M,sessionKey,editId){
             ? preSets.get(x.name)+' set'+(preSets.get(x.name)===1?'':'s')+' saved'
             : 'saved earlier')+'</span>':''}
         ${hasVid?'<button class="videobtn" title="Watch video">'+ico('play',15)+'</button>':''}
-        ${isEdit?'<button class="skipbtn '+(x.skipped?'on':'')+'">'+(x.skipped?'Skipped':'Skip')+'</button>':''}
+        ${isEdit?'<button class="skipbtn '+(x.skipped?'on':'')+'">'+(x.skipped?'Skipped':'Skip')+'</button>'
+          :'<button class="rmbtn" title="Not doing this one today">'+ico('x',16)+'</button>'}
       </div>
       ${x.cue?'<div class="cue">'+esc(x.cue)+'</div>':''}
       <div class="exbody"><div class="controls"></div>
         ${isEdit?'':'<div class="setbar"><span class="setmarks"></span><button class="setbtn">Set done</button></div>'}
       </div>`;
     if(hasVid) row.querySelector('.videobtn').onclick=()=>openVideo(x);
+    /* Take it off today's list. The programme is untouched — the session still
+       holds it next time. Only what is already on the record needs asking
+       about; anything untouched just goes, and + Add exercise puts it back. */
+    const rmB=row.querySelector('.rmbtn');
+    if(rmB) rmB.onclick=async()=>{
+      const day=S.entries.find(e=>e.type==='workout'&&e.date===curDate());
+      const logged=!!(day&&day.exercises.some(y=>y.name===x.name));
+      if(logged&&!confirm('Remove '+x.name+' from today?\n'+
+        'It is already logged, and this cannot be undone.')) return;
+      removed.add(x.name);
+      preSaved.delete(x.name); preSets.delete(x.name);
+      doneSet.delete(x); setCounts.delete(x);
+      const at=entry.exercises.indexOf(x);
+      if(at>=0) entry.exercises.splice(at,1);
+      row.remove();
+      updateCount(); saveDraftNow();
+      await commitNow();
+      toast(logged?'Removed from today':'Taken off the list');
+    };
     const doneB=row.querySelector('.donebtn');
     const setB=row.querySelector('.setbtn'), marksEl=row.querySelector('.setmarks');
     const dx=draftEx[x.name]||null;
@@ -1291,6 +1325,7 @@ function viewCapture(M,sessionKey,editId){
       const x={name:e.name, cue:e.cue, load:JSON.parse(JSON.stringify(e.load)),
         sets:e.sets, reps:e.reps, mode:e.mode, skipped:false, level:tmplLevel(e), place:tmplPlace(e),
         youtube:e.youtube||'', videoId:e.videoId||null, videoOwned:false};
+      removed.delete(x.name);
       entry.exercises.push(x); addRowEl(x);
       box.classList.add('hidden'); box.innerHTML='';
       updateCount(); saveDraftNow();
@@ -1322,7 +1357,9 @@ function viewCapture(M,sessionKey,editId){
     const ask=date===todayStr()
       ? gone.filter(x=>preSaved.has(x.name)&&!autoNames.has(x.name)).map(x=>x.name)
       : [];
-    const drop=gone.filter(x=>autoNames.has(x.name)||ask.includes(x.name)).map(x=>x.name);
+    /* what he took off by hand was asked about at the time, so it is not asked again */
+    const drop=[...new Set(gone.filter(x=>autoNames.has(x.name)||ask.includes(x.name))
+      .map(x=>x.name).concat([...removed]))];
     if(!rows.length&&!drop.length){ alert('Mark off at least one set before saving.'); return; }
     if(ask.length&&!confirm('Remove '+ask.join(', ')+' from today?\n'+
       (ask.length===1?'It was':'They were')+' already logged, and this cannot be undone.')) return;
